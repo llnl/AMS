@@ -1,0 +1,43 @@
+# Tools shared by surrogate examples
+
+This directory contains building blocks for examples that learn from a numerical
+solver. A surrogate predicts an answer from recorded inputs. These tools help
+represent meshes, read recorded arrays, build a predictor, select its processor,
+and save it for C++ to run through AMS.
+
+For a complete user walkthrough, start with the [heat
+example](../heat_equation/README.md). Use this directory when reading its
+implementation or adapting it to another physics problem.
+
+| File or directory | What it provides |
+| --- | --- |
+| [docs/](docs/README.md) | Guides to mesh graphs and shared Python components. |
+| [src/](src/README.md) | C++ mesh tools and directly importable Python packages. |
+| [tests/](tests/README.md) | Small checks of the shared components. |
+| [CMakeLists.txt](CMakeLists.txt) | Builds `ams_examples_mfem`, the shared C++ library, and its optional test. Requires AMS and MFEM CMake packages. |
+| [pyproject.toml](pyproject.toml) | Installs the five Python packages below as the distribution `ams-example-tools`. |
+| [.gitignore](.gitignore) | Excludes generated Python installation metadata. |
+
+## Python packages
+
+| Package | Job |
+| --- | --- |
+| [mfem_tools](src/python/mfem_tools/README.md) | Make triangular meshes, write MFEM files, and identify mesh contents. |
+| [surrogate_data](src/python/surrogate_data/README.md) | Read AMS recordings and calculate averages/spreads. |
+| [surrogate_models](src/python/surrogate_models/README.md) | Build a network that combines information from connected mesh points. |
+| [surrogate_training](src/python/surrogate_training/README.md) | Helpers for choosing the CPU or GPU used to train or run a model. The training loop currently lives in the heat example. |
+| [surrogate_export](src/python/surrogate_export/README.md) | Save a prediction program with the labels AMS needs to load it. |
+
+From the repository root, install into an environment with NumPy and setuptools:
+
+```bash
+python3 -m pip install --no-build-isolation --no-deps -e examples/common
+```
+
+The distribution name is used by the installer; Python imports use the package
+names above directly. Model, device, and export helpers also need your selected
+PyTorch installation. These tools are installed separately from AMSWorkflow.
+
+The C++ [MFEM helpers](src/cpp/mfem/README.md) load/refine meshes and turn their
+points and connections into an AMS graph. Each physics example supplies the
+physical input columns, predicted quantities, and boundary conditions.
