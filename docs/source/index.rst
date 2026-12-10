@@ -5,7 +5,7 @@ Autonomous MultiScale Library
    :hidden:
 
    installation
-   rmq_protocol
+   serialization_protocol
    api/library_root
 
 
