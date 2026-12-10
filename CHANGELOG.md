@@ -26,6 +26,9 @@
 
 ### Changed
 
+- **Breaking:** RabbitMQ producers, workflow readers, and binary tools now use only the v2 format with explicit float32/float64 dtypes and 64-bit MPI ranks; stop producers, drain legacy messages with old readers, and upgrade both sides together (F-12).
+- C++ serialization now requires a little-endian host and caller-supplied UTF-8 domain names; Python readers continue validating UTF-8 (F-12).
+
 - `AMSGetAllocatorName` now returns an owning `std::string` instead of `const char*`, keeping returned names valid after allocator replacement; callers must rebuild and use the new return type.
 - Workflow environments can now use active system Flux Python bindings instead
   of installing `flux-python` through default AMS Python dependencies.

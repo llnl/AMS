@@ -15,6 +15,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from ams.rmq_protocol import AMSMessage, parse_header
+
 try:
     import pika
 except ImportError:
@@ -116,28 +118,8 @@ def connect_rabbitmq(config, cert_path=None, use_ssl=True):
 
 
 def decode_ams_message_header(data):
-    """Decode AMS message header (first 12 bytes)."""
-    if len(data) < 12:
-        return None
-
-    # Header structure from basedb.hpp:
-    # uint8_t header_size (1 byte)
-    # uint8_t domain_name_length (1 byte)
-    # uint16_t num_inputs (2 bytes)
-    # uint16_t num_outputs (2 bytes)
-    # uint32_t total_size (4 bytes)
-    # uint16_t metadata_size (2 bytes)
-
-    header = {
-        "header_size": data[0],
-        "domain_name_length": data[1],
-        "num_inputs": int.from_bytes(data[2:4], byteorder="little"),
-        "num_outputs": int.from_bytes(data[4:6], byteorder="little"),
-        "total_size": int.from_bytes(data[6:10], byteorder="little"),
-        "metadata_size": int.from_bytes(data[10:12], byteorder="little"),
-    }
-
-    return header
+    """Validate the AMS v2 header with the workflow's wire codec."""
+    return parse_header(data)
 
 
 def list_queues(channel):
@@ -242,25 +224,17 @@ def print_message_info(body, delivery_tag=None):
     if delivery_tag:
         print(f"Delivery tag: {delivery_tag}")
 
-    # Try to decode AMS message header
-    header = decode_ams_message_header(body)
-    if header:
-        print("AMS Header:")
-        print(f"  Header size: {header['header_size']}")
-        print(f"  Domain name length: {header['domain_name_length']}")
-        print(f"  Number of inputs: {header['num_inputs']}")
-        print(f"  Number of outputs: {header['num_outputs']}")
-        print(f"  Total size: {header['total_size']}")
-        print(f"  Metadata size: {header['metadata_size']}")
-
-        # Extract domain name
-        offset = header["header_size"]
-        domain_name_end = offset + header["domain_name_length"]
-        if domain_name_end <= len(body):
-            domain_name = body[offset:domain_name_end].decode("utf-8", errors="replace")
-            print(f"  Domain name: '{domain_name}'")
-    else:
-        print("Could not decode AMS header (message too short)")
+    try:
+        header = decode_ams_message_header(body)
+        message = AMSMessage(body)
+        domain, inputs, outputs = message.decode()
+    except ValueError as error:
+        print(f"Invalid AMS message: {error}")
+        return
+    print(f"AMS v{header['version']} header: {header}")
+    print(f"  Domain name: {domain!r}")
+    print(f"  Inputs: shape={inputs.shape}, dtype={inputs.dtype}")
+    print(f"  Outputs: shape={outputs.shape}, dtype={outputs.dtype}")
 
 
 def main():
