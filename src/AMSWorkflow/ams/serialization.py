@@ -23,6 +23,9 @@ def _layout(shape, itemsize):
         if not 0 <= extent <= sys.maxsize:
             raise ValueError("RMQ tensor dimension exceeds host limits")
         strides.append(elements)
+        # Check for multiplication overflow before computing
+        if extent > 0 and elements > sys.maxsize // extent:
+            raise ValueError("RMQ tensor size exceeds host limits")
         elements *= extent
         if elements > sys.maxsize // itemsize:
             raise ValueError("RMQ tensor size exceeds host limits")
@@ -90,8 +93,10 @@ def encode_message(domain, inputs, outputs, mpi_rank=0):
     size = HEADER.size + len(domain_bytes)
     for tensor in (*inputs, *outputs):
         size += TENSOR.size + 16 * tensor.ndim + tensor.nbytes
-    if size > min(sys.maxsize, 2**64 - 1):
-        raise ValueError("RMQ frame size exceeds host or wire limits")
+    # Practical limit: 512 MB for RabbitMQ compatibility (stricter than SIZE_MAX)
+    MAX_FRAME_SIZE = 512 * 1024 * 1024  # 512 MB
+    if size > MAX_FRAME_SIZE:
+        raise ValueError(f"RMQ frame size ({size} bytes) exceeds practical limit ({MAX_FRAME_SIZE} bytes)")
     parts = [HEADER.pack(2, HEADER.size, 0, mpi_rank, size, len(domain_bytes), len(inputs), len(outputs)), domain_bytes]
     for tensor in (*inputs, *outputs):
         code = _dtype_code(tensor.dtype)

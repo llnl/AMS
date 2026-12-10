@@ -93,11 +93,24 @@ AMSExpected<size_t> validateBundle(ArrayRef<AMSTensor> tensors)
                               "RMQ negative tensor dimension");
       elements *= static_cast<size_t>(extent);
     }
-    const auto bytes = elements * (tensor.dtype() == AMS_SINGLE ? 4 : 8);
+    const size_t element_size = (tensor.dtype() == AMS_SINGLE ? 4 : 8);
+    // Check for multiplication overflow before computing
+    if (elements && element_size > std::numeric_limits<size_t>::max() / elements) {
+      return AMS_MAKE_ERROR(AMSErrorType::Generic,
+                            "RMQ tensor size exceeds SIZE_MAX");
+    }
+    const auto bytes = elements * element_size;
     if (bytes != tensor.nbytes() || (bytes && tensor.data_ptr() == nullptr))
       return AMS_MAKE_ERROR(AMSErrorType::Generic,
                             "RMQ tensor payload length is inconsistent");
-    size += 17 + tensor.dim() * 16 + bytes;
+    const size_t tensor_overhead = 17 + static_cast<size_t>(tensor.dim()) * 16;
+    const size_t to_add = tensor_overhead + bytes;  // bytes already validated above
+    // Check for addition overflow before accumulating
+    if (to_add > std::numeric_limits<size_t>::max() - size) {
+      return AMS_MAKE_ERROR(AMSErrorType::Generic,
+                            "RMQ bundle size exceeds SIZE_MAX");
+    }
+    size += to_add;
   }
   return size;
 }
@@ -118,7 +131,9 @@ void writeTensor(uint8_t*& dest, const AMSTensor& tensor)
   dest += tensor.nbytes();
 }
 
-AMSStatus validateHeader(const AMSMsgHeader& header)
+/// Validates header field consistency but does NOT check whether the frame fits
+/// in the available buffer. That check is performed separately in decode().
+AMSStatus validateHeaderFields(const AMSMsgHeader& header)
 {
   if (header.version != 2)
     return AMS_MAKE_ERROR(AMSErrorType::Generic,
@@ -144,7 +159,7 @@ AMSExpected<size_t> AMSMsgHeader::encode(uint8_t* data, size_t length) const
   if (!hostStatus) return MakeError<size_t>(hostStatus.error());
   if (!data || length < size())
     return AMS_MAKE_ERROR(AMSErrorType::Generic, "Truncated RMQ header buffer");
-  auto status = validateHeader(*this);
+  auto status = validateHeaderFields(*this);
   if (!status) return MakeError<size_t>(status.error());
   writeLE(data, version);
   writeLE(data, hsize);
@@ -173,7 +188,7 @@ AMSExpected<AMSMsgHeader> AMSMsgHeader::decode(const uint8_t* data,
   header.domain_size = readLE<uint32_t>(data);
   header.in_dim = readLE<uint16_t>(data);
   header.out_dim = readLE<uint16_t>(data);
-  auto status = validateHeader(header);
+  auto status = validateHeaderFields(header);
   if (!status) return MakeError<AMSMsgHeader>(status.error());
   if (header.frame_size > length)
     return AMS_MAKE_ERROR(AMSErrorType::Generic, "Truncated RMQ frame payload");
@@ -195,7 +210,20 @@ AMSMessage::AMSMessage(int id,
   if (!inputSize) throw std::invalid_argument(inputSize.error().getMessage());
   const auto outputSize = validateBundle(outputs);
   if (!outputSize) throw std::invalid_argument(outputSize.error().getMessage());
-  _total_size = AMSMsgHeader::size() + domain.size() + *inputSize + *outputSize;
+  // Validate sum won't overflow (checkedAdd pattern repeated)
+  size_t total = AMSMsgHeader::size();  // 28, can't overflow
+  if (domain.size() > std::numeric_limits<size_t>::max() - total) {
+    throw std::invalid_argument("RMQ message size exceeds SIZE_MAX");
+  }
+  total += domain.size();
+  if (*inputSize > std::numeric_limits<size_t>::max() - total) {
+    throw std::invalid_argument("RMQ message size exceeds SIZE_MAX");
+  }
+  total += *inputSize;
+  if (*outputSize > std::numeric_limits<size_t>::max() - total) {
+    throw std::invalid_argument("RMQ message size exceeds SIZE_MAX");
+  }
+  _total_size = total + *outputSize;
   AMSMsgHeader header;
   header.mpi_rank = rank;
   header.frame_size = _total_size;
@@ -210,7 +238,10 @@ AMSMessage::AMSMessage(int id,
   auto written = header.encode(buffer.get(), _total_size);
   if (!written) throw std::invalid_argument(written.error().getMessage());
   auto* dest = buffer.get() + *written;
-  if (!domain.empty()) std::memcpy(dest, domain.data(), domain.size());
+  // Guard memcpy to avoid UB with potentially-null domain.data() when empty
+  if (!domain.empty()) {
+    std::memcpy(dest, domain.data(), domain.size());
+  }
   dest += domain.size();
   for (const auto& tensor : inputs)
     writeTensor(dest, tensor);

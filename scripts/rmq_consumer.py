@@ -229,8 +229,9 @@ def print_message_info(body, delivery_tag=None):
         message = AMSMessage(body)
         domain, inputs, outputs = message.decode()
     except ValueError as error:
-        print(f"Invalid AMS message: {error}")
-        return
+        print(f"ERROR: Invalid AMS message: {error}", file=sys.stderr)
+        # Re-raise to signal decode failure to caller
+        raise
     print(f"AMS v{header['version']} header: {header}")
     print(f"  Domain name: {domain!r}")
     print(f"  Inputs: shape={inputs.shape}, dtype={inputs.dtype}")

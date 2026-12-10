@@ -34,8 +34,13 @@ def callback(ch, method, properties, body, args=None):
     global nbmsg, byte_received
     nbmsg += 1
     byte_received += len(body)
-    msg = AMSMessage(body)
-    domain, inputs, outputs = msg.decode()
+    try:
+        msg = AMSMessage(body)
+        domain, inputs, outputs = msg.decode()
+    except ValueError as error:
+        print(f"ERROR: Invalid AMS message: {error}", file=sys.stderr)
+        # Skip this message and continue processing
+        return
     print(
         f"[{nbmsg}] Received from exchange={method.exchange!r} routing_key={method.routing_key!r}\n"
         f"  [r{msg.mpi_rank}] {domain}: {len(body)} bytes, "
