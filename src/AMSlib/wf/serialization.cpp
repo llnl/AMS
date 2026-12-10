@@ -95,7 +95,8 @@ AMSExpected<size_t> validateBundle(ArrayRef<AMSTensor> tensors)
     }
     const size_t element_size = (tensor.dtype() == AMS_SINGLE ? 4 : 8);
     // Check for multiplication overflow before computing
-    if (elements && element_size > std::numeric_limits<size_t>::max() / elements) {
+    if (elements &&
+        element_size > std::numeric_limits<size_t>::max() / elements) {
       return AMS_MAKE_ERROR(AMSErrorType::Generic,
                             "RMQ tensor size exceeds SIZE_MAX");
     }
@@ -104,7 +105,8 @@ AMSExpected<size_t> validateBundle(ArrayRef<AMSTensor> tensors)
       return AMS_MAKE_ERROR(AMSErrorType::Generic,
                             "RMQ tensor payload length is inconsistent");
     const size_t tensor_overhead = 17 + static_cast<size_t>(tensor.dim()) * 16;
-    const size_t to_add = tensor_overhead + bytes;  // bytes already validated above
+    const size_t to_add =
+        tensor_overhead + bytes;  // bytes already validated above
     // Check for addition overflow before accumulating
     if (to_add > std::numeric_limits<size_t>::max() - size) {
       return AMS_MAKE_ERROR(AMSErrorType::Generic,
