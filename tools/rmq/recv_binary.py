@@ -12,7 +12,7 @@ import sys
 
 import pika
 
-from ams.rmq_protocol import AMSMessage
+from ams.serialization import AMSMessage
 
 # CA Cert, can be generated with (where $REMOTE_HOST and $REMOTE_PORT can be found in the JSON file):
 #   openssl s_client -connect $REMOTE_HOST:$REMOTE_PORT -showcerts < /dev/null

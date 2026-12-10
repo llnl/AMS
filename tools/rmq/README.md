@@ -5,7 +5,7 @@ RabbitMQ. They are useful to test and interact with AMSlib. Each script
 uses `pika`; the binary tools also require NumPy and the AMS Python package.
 From the repository root, install it with `python -m pip install -e .` in your
 prepared Python environment. `send_ams.py`, `recv_binary.py`, and
-`../../scripts/rmq_consumer.py` share `ams.rmq_protocol` with the workflow.
+`../../scripts/rmq_consumer.py` share `ams.serialization` with the workflow.
 
 Binary messages use only the [v2 wire format](../../docs/source/rmq_protocol.rst),
 with explicit float32/float64 tensor dtypes and 64-bit MPI ranks. Legacy formats

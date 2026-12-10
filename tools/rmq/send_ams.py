@@ -11,7 +11,7 @@ import ssl
 
 import pika
 
-from ams.rmq_protocol import AMSMessage
+from ams.serialization import AMSMessage
 
 
 def ams_encode_message(num_elem: int, domain_name: str, input_dim: int, output_dim: int, dtype_byte: int = 4) -> bytes:

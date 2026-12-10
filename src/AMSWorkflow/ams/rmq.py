@@ -16,7 +16,7 @@ import sys
 import json
 import pika
 
-from ams.rmq_protocol import AMSMessage as AMSMessage
+from ams.serialization import AMSMessage as AMSMessage
 
 
 def default_ams_callback(method, properties, body):

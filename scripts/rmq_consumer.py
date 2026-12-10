@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ams.rmq_protocol import AMSMessage, parse_header
+from ams.serialization import AMSMessage, parse_header
 
 try:
     import pika
