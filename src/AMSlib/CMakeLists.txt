@@ -10,7 +10,7 @@ if (ENABLE_TORCH)
   list(APPEND AMS_LIB_SRC ml/surrogate.cpp ml/Model.cpp ml/AbstractModel.cpp AMSTorchInterop.cpp)
 endif()
 
-list(APPEND AMS_LIB_SRC wf/hdf5db.cpp wf/jsondb.cpp)
+list(APPEND AMS_LIB_SRC wf/hdf5db.cpp wf/jsondb.cpp wf/serialization.cpp)
 
 if (ENABLE_RMQ)
   list(APPEND AMS_LIB_SRC wf/rmqdb.cpp)

@@ -8,112 +8,9 @@
 #include <cstdint>
 
 #include "wf/basedb.hpp"
+#include "wf/serialization.hpp"
 
 using namespace ams::db;
-
-/**
- * AMSMsgHeader
- */
-
-AMSMsgHeader::AMSMsgHeader(size_t mpi_rank,
-                           size_t domain_size,
-                           size_t in_dim,
-                           size_t out_dim)
-    : hsize(static_cast<uint8_t>(AMSMsgHeader::size())),
-      mpi_rank(static_cast<uint16_t>(mpi_rank)),
-      domain_size(static_cast<uint16_t>(domain_size)),
-      in_dim(static_cast<uint16_t>(in_dim)),
-      out_dim(static_cast<uint16_t>(out_dim))
-{
-}
-
-AMSMsgHeader::AMSMsgHeader(uint16_t mpi_rank,
-                           uint16_t domain_size,
-                           uint16_t in_dim,
-                           uint16_t out_dim)
-    : hsize(static_cast<uint8_t>(AMSMsgHeader::size())),
-      mpi_rank(mpi_rank),
-      domain_size(domain_size),
-      in_dim(in_dim),
-      out_dim(out_dim)
-{
-}
-
-size_t AMSMsgHeader::encode(uint8_t* data_blob)
-{
-  if (!data_blob) return 0;
-
-  size_t current_offset = 0;
-  // MPI rank (should be 2 bytes)
-  current_offset += serialize_data(&data_blob[current_offset], hsize);
-  current_offset += serialize_data(&data_blob[current_offset], mpi_rank);
-  current_offset += serialize_data(&data_blob[current_offset], domain_size);
-  current_offset +=
-      serialize_data(&data_blob[current_offset], static_cast<uint16_t>(in_dim));
-  current_offset += serialize_data(&data_blob[current_offset],
-                                   static_cast<uint16_t>(out_dim));
-
-  // Domain Size (should be 2 bytes)
-  AMS_DBG(AMSMsgHeader,
-          "Generating domain name of size {} --- {}",
-          domain_size,
-          sizeof(domain_size));
-  return AMSMsgHeader::size();
-}
-
-AMSMsgHeader AMSMsgHeader::decode(uint8_t* data_blob)
-{
-  size_t current_offset = 0;
-  // Header size (should be 1 bytes)
-  uint8_t new_hsize = data_blob[current_offset];
-  AMS_CWARNING(AMSMsgHeader,
-               new_hsize != AMSMsgHeader::size(),
-               "buffer is likely not a valid AMSMessage ({} / {})",
-               new_hsize,
-               current_offset)
-
-  current_offset += sizeof(uint8_t);
-  // Data type (should be 1 bytes)
-  current_offset += sizeof(uint8_t);
-  // MPI rank (should be 2 bytes)
-  uint16_t new_mpirank =
-      (reinterpret_cast<uint16_t*>(data_blob + current_offset))[0];
-  current_offset += sizeof(uint16_t);
-
-  // Domain Size (should be 2 bytes)
-  uint16_t new_domain_size =
-      (reinterpret_cast<uint16_t*>(data_blob + current_offset))[0];
-  current_offset += sizeof(uint16_t);
-
-  // Num elem (should be 4 bytes)
-  uint32_t new_num_elem;
-  std::memcpy(&new_num_elem, data_blob + current_offset, sizeof(uint32_t));
-  current_offset += sizeof(uint32_t);
-  // Input dim (should be 2 bytes)
-  uint16_t new_in_dim;
-  std::memcpy(&new_in_dim, data_blob + current_offset, sizeof(uint16_t));
-  current_offset += sizeof(uint16_t);
-  // Output dim (should be 2 bytes)
-  uint16_t new_out_dim;
-  std::memcpy(&new_out_dim, data_blob + current_offset, sizeof(uint16_t));
-
-  return AMSMsgHeader(new_mpirank, new_domain_size, new_in_dim, new_out_dim);
-}
-
-/**
- * AMSMessage
- */
-
-void AMSMessage::swap(const AMSMessage& other)
-{
-  _id = other._id;
-  _rank = other._rank;
-  _input_dim = other._input_dim;
-  _output_dim = other._output_dim;
-  _total_size = other._total_size;
-  _data = other._data;
-}
-
 
 /**
  * AMSMessageInbound
@@ -289,4 +186,27 @@ void AMQPHandler::onClosed(AMQP::TcpConnection* /*connection*/)
 void AMQPHandler::onReady(AMQP::TcpConnection* /*connection*/)
 {
   AMS_DBG(AMQPHandler, "Connection established and ready")
+}
+
+void RMQInterface::publish(std::string& domain_name,
+                           ArrayRef<AMSTensor> Inputs,
+                           ArrayRef<AMSTensor> Outputs)
+{
+  CALIPER(CALI_MARK_BEGIN("STORE_RMQ");)
+  AMS_DBG(RMQInterface,
+          "[tag={}] storing {} inputs and {} outputs",
+          _msg_tag,
+          Inputs.size(),
+          Outputs.size())
+
+  AMSMessage msg(_msg_tag, _rId, domain_name, Inputs, Outputs);
+
+  // TODO: we could simplify the logic here
+  // AMSMessage could directly produce a shared ptr
+  std::shared_ptr<uint8_t> ptr(msg.data(), AMSMessage::getDeleter());
+  PublishMessage record(ptr, msg.size(), _msg_tag);
+  _publishingManager->publish(record);
+
+  _msg_tag++;
+  CALIPER(CALI_MARK_END("STORE_RMQ");)
 }

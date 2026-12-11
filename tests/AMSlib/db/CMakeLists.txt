@@ -69,3 +69,35 @@ if (ENABLE_TORCH)
   BUILD_UNIT_TEST(db_hdf5_torch db_hdf5_torch.cpp Catch2::Catch2 ../ams_catch_main.cpp)
   ADD_DB_UNIT_TEST(DB::HDF5_TORCH db_hdf5_torch)
 endif()
+
+# The wire codec is independent of AMQP and remains testable with RMQ disabled.
+BUILD_UNIT_TEST(db_serialization db_serialization.cpp)
+target_link_libraries(db_serialization PRIVATE tl::expected)
+
+# Python interop tests require the ams package (installed via ENABLE_WORKFLOW)
+if(ENABLE_WORKFLOW)
+  find_package(Python COMPONENTS Interpreter QUIET)
+  if(Python_FOUND)
+    foreach(group IN ITEMS interop dtype parser)
+      string(TOUPPER "${group}" group_upper)
+      add_test(NAME DB::SERIALIZATION_${group_upper}
+        COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_serialization.py
+          --codec $<TARGET_FILE:db_serialization> --group ${group})
+      set_tests_properties(DB::SERIALIZATION_${group_upper} PROPERTIES LABELS SERIALIZATION)
+      # Ensure Python package is installed before tests run
+      if(TARGET PyAMS)
+        set_tests_properties(DB::SERIALIZATION_${group_upper} PROPERTIES FIXTURES_REQUIRED PyAMS_installed)
+      endif()
+    endforeach()
+    # Create fixture to ensure PyAMS target completes before tests
+    if(TARGET PyAMS)
+      add_test(NAME PyAMS_setup COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target PyAMS)
+      set_tests_properties(PyAMS_setup PROPERTIES FIXTURES_SETUP PyAMS_installed)
+    endif()
+    message(STATUS "Python serialization interop tests enabled")
+  else()
+    message(STATUS "Python interpreter not found - skipping Python serialization interop tests")
+  endif()
+else()
+  message(STATUS "ENABLE_WORKFLOW=Off - skipping Python serialization interop tests")
+endif()
