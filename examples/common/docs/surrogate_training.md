@@ -26,6 +26,32 @@ from connected points. It receives the numbers of node, edge, global, and output
 columns. It produces one output row per node. The physics wrapper supplies
 normalization (rescaling inputs), output names, and fixed-boundary behavior.
 
+One **message-passing layer** updates connection summaries from their endpoints,
+adds incoming connection information at each point, and updates point summaries.
+`num_message_passing_layers` selects how many times the model repeats this round;
+the default is two. Each round has its own learned weights. This count differs
+from the intermediate layers inside the MLPs, which transform rows of numbers
+within a round.
+
+For example, create a small core for a model with three inputs per point, two
+per connection, one shared input, and two outputs per point:
+
+```python
+core = MGNCore(
+    node_dim=3,
+    edge_dim=2,
+    global_dim=1,
+    output_dim=2,
+    latent_dim=8,
+    num_message_passing_layers=3,
+)
+```
+
+Here `latent_dim=8` gives each internal point and connection summary eight
+numbers; the model exchanges neighboring information three times before
+returning two outputs per point. A physics example supplies the input arrays
+and defines what those inputs and outputs mean.
+
 `surrogate_data.jsondb` reads AMS JSONDB version 1 recordings. A manifest is the
 JSON inventory describing saved arrays; a tensor is one of those numerical arrays.
 `RunningStatistics` accumulates column averages and spreads without requiring all

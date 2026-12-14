@@ -35,6 +35,12 @@ python3 -m json.tool examples/heat_equation/runs/baseline/training_report.json
 Look at `training_losses` for individual updates and `validation` for the periodic
 measurements used to select the saved model.
 
+The `architecture` section records `latent_dim`, the width of internal learned
+summaries, and `num_message_passing_layers`, the number of rounds of information
+exchange between connected points. New runs use this name in both the report
+and checkpoint. Earlier checkpoints use `blocks` for the same count;
+`heat-evaluate` and `heat-export` can load those checkpoints directly.
+
 `updates` is the number of completed weight updates; `max_steps` is the requested
 upper limit. `target_val_mse` records the requested validation error, and
 `target_reached` is true when a validation check met that target. Without a
@@ -120,8 +126,11 @@ This writes the same types of files under `runs/quick`. A short run exercises
 the workflow; evaluate its saved model before drawing conclusions about accuracy.
 
 The model is a MeshGraphNet: a network that combines each point's information
-with information from connected neighbors. It uses two rounds of neighbor
-updates. You do not need to change its architecture to run this example.
+with information from connected neighbors. It uses two **message-passing
+layers**. Each layer updates connections from their endpoints, adds incoming
+connection information at each point, and updates point summaries. These
+rounds differ from the intermediate layers inside the smaller learned functions
+called MLPs. You do not need to change its architecture to run this example.
 
 The small corpus is loaded into CPU memory and one case at a time is sent to
 the chosen processor. CPU and GPU runs can produce slightly different numbers.

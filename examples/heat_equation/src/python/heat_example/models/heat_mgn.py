@@ -27,12 +27,14 @@ class HeatMGN(nn.Module):
     current temperatures to obtain a proposed next simulation state.
     """
 
-    def __init__(self, normalization, latent_dim=64, blocks=2):
+    def __init__(self, normalization, latent_dim=64, num_message_passing_layers=2):
         """Create a heat predictor using saved input/output averages and scales.
 
         normalization contains the statistics computed from training data.
-        latent_dim selects the width of internal learned summaries; blocks
-        selects the number of neighbor-information exchange rounds.
+        latent_dim selects the width of internal learned summaries.
+        num_message_passing_layers selects the number of neighbor-information
+        exchange rounds. Each round updates connections, collects incoming
+        connection information, and updates points.
         """
         super().__init__()
         # Point inputs: x, y, temperature, conductivity, source,
@@ -50,7 +52,7 @@ class HeatMGN(nn.Module):
             global_dim=num_global_features,
             output_dim=num_node_outputs,
             latent_dim=latent_dim,
-            num_processor_blocks=blocks,
+            num_message_passing_layers=num_message_passing_layers,
         )
         for kind in ["node", "edge", "global", "target"]:
             for field in ["mean", "std"]:
@@ -80,11 +82,32 @@ def build_checkpoint_model(checkpoint):
     contains the model settings, learned weights, and normalization.
     Return a ready-to-use HeatMGN after checking the input-format label
     and loading all expected weights.
+
+    Older checkpoints call the exchange-round count blocks and store its
+    weights under core.processor_blocks. Translate those names while loading;
+    the checkpoint dictionary and its weight arrays are not modified.
+    Reject duplicate names and missing, extra, or incorrectly shaped weights.
     """
     if checkpoint.get("format_version") != 1 or checkpoint.get("feature_contract") != FEATURE_CONTRACT:
         raise ValueError("Requires a new directed-edge heat checkpoint")
-    model = HeatMGN(checkpoint["normalization"], **checkpoint["architecture"])
-    model.load_state_dict(checkpoint["model_state_dict"], strict=True)
+    architecture = dict(checkpoint["architecture"])
+    if "blocks" in architecture:
+        if "num_message_passing_layers" in architecture:
+            raise ValueError("Checkpoint contains both blocks and num_message_passing_layers")
+        architecture["num_message_passing_layers"] = architecture.pop("blocks")
+
+    legacy_prefix = "core.processor_blocks."
+    current_prefix = "core.message_passing_layers."
+    state_dict = {}
+    for name, weight in checkpoint["model_state_dict"].items():
+        if name.startswith(legacy_prefix):
+            name = current_prefix + name[len(legacy_prefix) :]
+        if name in state_dict:
+            raise ValueError(f"Checkpoint contains duplicate weight: {name}")
+        state_dict[name] = weight
+
+    model = HeatMGN(checkpoint["normalization"], **architecture)
+    model.load_state_dict(state_dict, strict=True)
     return model
 
 

@@ -54,7 +54,7 @@ def train(args):
         raise ValueError("Training and validation splits must be nonempty")
     args.output_dir.mkdir(parents=True, exist_ok=False)
     torch.manual_seed(args.seed)
-    architecture = {"latent_dim": args.latent_dim, "blocks": 2}
+    architecture = {"latent_dim": args.latent_dim, "num_message_passing_layers": 2}
     model = HeatMGN(normalization, **architecture).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-6)
     generator = torch.Generator().manual_seed(args.seed)

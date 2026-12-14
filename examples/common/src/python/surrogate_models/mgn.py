@@ -81,12 +81,14 @@ class MLP(nn.Module):
         return self.layers(x)
 
 
-class ProcessorBlock(nn.Module):
+class MessagePassingLayer(nn.Module):
     """Perform one round of information exchange along graph connections.
 
     First combine each connection with its two endpoint summaries. Then
     collect incoming connection information at each point and update
     the point's summary. Return both updated tables.
+    One message-passing layer includes all three steps; the MLPs inside
+    it have their own intermediate layers.
     """
 
     def __init__(
@@ -210,7 +212,7 @@ class MGNCore(nn.Module):
         global_dim: int,
         output_dim: int,
         latent_dim: int,
-        num_processor_blocks: int = 2,
+        num_message_passing_layers: int = 2,
         *,  # Force keyword-only from here
         mlp_hidden_dims=None,
         latent_layer_norm: bool = False,
@@ -219,8 +221,9 @@ class MGNCore(nn.Module):
 
         node_dim, edge_dim, and global_dim count point, connection, and shared
         inputs. output_dim counts predictions per point. latent_dim controls
-        summary width; num_processor_blocks controls the number of exchange
-        rounds. The optional MLP settings configure the learned functions.
+        summary width; num_message_passing_layers controls the number of
+        neighbor-information exchange rounds. The optional MLP settings
+        configure the learned functions within each round.
         """
         super().__init__()
 
@@ -228,7 +231,7 @@ class MGNCore(nn.Module):
         if mlp_hidden_dims is None:
             mlp_hidden_dims = [latent_dim]
 
-        # Register encoders, independent processors, then the decoder.
+        # Register encoders, independent message-passing layers, then the decoder.
         self.node_encoder = MLP(
             node_dim,
             mlp_hidden_dims,
@@ -242,16 +245,16 @@ class MGNCore(nn.Module):
             layer_norm=latent_layer_norm,
         )
 
-        # Create independent processor blocks (not shared)
-        self.processor_blocks = nn.ModuleList(
+        # Each message-passing layer has its own learned weights.
+        self.message_passing_layers = nn.ModuleList(
             [
-                ProcessorBlock(
+                MessagePassingLayer(
                     latent_dim,
                     global_dim,
                     mlp_hidden_dims,
                     latent_layer_norm=latent_layer_norm,
                 )
-                for _ in range(num_processor_blocks)
+                for _ in range(num_message_passing_layers)
             ]
         )
 
@@ -278,8 +281,8 @@ class MGNCore(nn.Module):
         identifies connections; global_features supplies graph-wide inputs.
         """
         edge_index = edge_index.to(torch.int64)
-        for processor in self.processor_blocks:
-            node_latent, edge_latent = processor(node_latent, edge_latent, edge_index, global_features)
+        for message_passing_layer in self.message_passing_layers:
+            node_latent, edge_latent = message_passing_layer(node_latent, edge_latent, edge_index, global_features)
         return node_latent, edge_latent
 
     def decode(self, node_latent: Tensor) -> Tensor:

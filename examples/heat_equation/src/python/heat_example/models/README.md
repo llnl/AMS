@@ -5,4 +5,18 @@ The model predicts next-step temperature changes at mesh points. It uses the com
 | File or directory | What it does |
 | --- | --- |
 | [__init__.py](__init__.py) | Identifies the heat_example.models package. |
-| [heat_mgn.py](heat_mgn.py) | HeatMGN predicts physical changes; build_checkpoint_model reloads saved weights; normalized_mse measures error at free-temperature points. |
+| [heat_mgn.py](heat_mgn.py) | HeatMGN predicts temperature changes; build_checkpoint_model reloads current and older saved models; normalized_mse measures error at points whose temperatures are free to change. |
+
+`HeatMGN` uses `num_message_passing_layers` to select the number of rounds of
+information exchange between connected points (two by default). Each round
+updates connections, collects incoming connection information, and updates
+points. The [common model documentation](../../../../../common/src/python/surrogate_models/README.md)
+explains these rounds and the learned functions inside them.
+
+`build_checkpoint_model` reconstructs a model from the dictionary saved in
+`checkpoint_best.pt`. Older checkpoints use `blocks` for the round count and
+`core.processor_blocks` in weight names. The loader translates these names
+without changing the saved dictionary or predictions. It requires all expected
+weights and rejects duplicate names, extra weights, and incompatible shapes.
+Use the existing `heat-evaluate` and `heat-export` commands with either checkpoint
+format; see the [training guide](../../../../docs/train_model.md).

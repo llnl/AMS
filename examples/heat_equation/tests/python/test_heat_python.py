@@ -10,6 +10,8 @@ a numerical simulation. They let tests recognize whether normalization
 uses the correct data group, fixed points stay unchanged, and file changes
 are detected. Tiny training runs with controlled validation scores check
 error targets, update limits, and saved reports. Run with unittest discovery.
+Checkpoint tests check that saved models using older names still predict
+the same temperature changes and can be saved as TorchScript programs.
 """
 import json
 import shutil
@@ -24,7 +26,7 @@ import torch
 from heat_example.data.contract import FEATURE_CONTRACT
 from heat_example.data.corpus import Corpus
 from heat_example.data.normalization import compute_normalization
-from heat_example.models.heat_mgn import HeatMGN, normalized_mse
+from heat_example.models.heat_mgn import HeatMGN, build_checkpoint_model, normalized_mse
 from heat_example.workflows import train as training_workflow
 from surrogate_data.jsondb import manifest_digest
 
@@ -165,6 +167,10 @@ class HeatTests(unittest.TestCase):
                     )
                     self.assertEqual(checkpoint["step"], best["step"])
                     self.assertEqual(checkpoint["best_val_mse"], best["normalized_mse"])
+                    expected_architecture = {"latent_dim": args.latent_dim, "num_message_passing_layers": 2}
+                    self.assertEqual(report["architecture"], expected_architecture)
+                    self.assertEqual(checkpoint["architecture"], expected_architecture)
+                    self.assertFalse(any("processor_blocks" in key for key in checkpoint["model_state_dict"]))
                     self.assertTrue((args.output_dir / "normalization.json").is_file())
 
     def test_normalization_uses_train_only_and_relocation(self):
@@ -229,6 +235,118 @@ class HeatTests(unittest.TestCase):
             for name, value in graph.items():
                 torch.testing.assert_close(value, original[name])
             self.assertTrue(all(not value.requires_grad for value in model.buffers()))
+
+
+class CheckpointTests(unittest.TestCase):
+    """Check current and older saved-model names without changing predictions."""
+
+    def setUp(self):
+        """Create a small untrained heat model and one artificial input graph."""
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        make_corpus(self.root)
+        corpus = Corpus(self.root)
+        normalization = compute_normalization(corpus)
+        graph, _ = next(corpus.cases("train"))
+        self.graph = {name: torch.from_numpy(value) for name, value in graph.items()}
+        torch.manual_seed(42)
+        self.architecture = {"latent_dim": 8, "num_message_passing_layers": 3}
+        self.model = HeatMGN(normalization, **self.architecture).eval()
+        self.checkpoint = {
+            "format_version": 1,
+            "feature_contract": FEATURE_CONTRACT,
+            "normalization": normalization,
+            "architecture": self.architecture,
+            "model_state_dict": dict(self.model.state_dict()),
+        }
+
+    def checkpoint_with_names(self, legacy_architecture=False, legacy_weights=False):
+        """Return a separate checkpoint dictionary with current or older names.
+
+        Keep the original model's weights so predictions should agree exactly.
+        Select settings and weight names independently to check both migrations.
+        """
+        architecture = dict(self.architecture)
+        if legacy_architecture:
+            architecture["blocks"] = architecture.pop("num_message_passing_layers")
+        weights = {
+            name.replace("core.message_passing_layers.", "core.processor_blocks.") if legacy_weights else name: weight
+            for name, weight in self.checkpoint["model_state_dict"].items()
+        }
+        return {**self.checkpoint, "architecture": architecture, "model_state_dict": weights}
+
+    def test_checkpoint_names_and_predictions(self):
+        """Load all name combinations with identical weights and predictions.
+
+        Also check that loading leaves the supplied checkpoint unchanged and
+        that a model created without a depth setting still has two rounds.
+        """
+        expected = self.model(self.graph)["node:delta_u"]
+        for legacy_architecture in (False, True):
+            for legacy_weights in (False, True):
+                with self.subTest(architecture=legacy_architecture, weights=legacy_weights):
+                    checkpoint = self.checkpoint_with_names(legacy_architecture, legacy_weights)
+                    architecture_before = dict(checkpoint["architecture"])
+                    weight_references = dict(checkpoint["model_state_dict"])
+                    weights_before = {name: weight.clone() for name, weight in weight_references.items()}
+                    loaded = build_checkpoint_model(checkpoint).eval()
+                    self.assertEqual(len(loaded.core.message_passing_layers), 3)
+                    torch.testing.assert_close(loaded(self.graph)["node:delta_u"], expected, rtol=0, atol=0)
+                    for name, weight in loaded.state_dict().items():
+                        torch.testing.assert_close(weight, self.model.state_dict()[name], rtol=0, atol=0)
+                    self.assertEqual(checkpoint["architecture"], architecture_before)
+                    self.assertEqual(list(checkpoint["model_state_dict"]), list(weights_before))
+                    for name, weight in weights_before.items():
+                        self.assertIs(checkpoint["model_state_dict"][name], weight_references[name])
+                        torch.testing.assert_close(checkpoint["model_state_dict"][name], weight, rtol=0, atol=0)
+        default_model = HeatMGN(self.checkpoint["normalization"], latent_dim=8)
+        self.assertEqual(len(default_model.core.message_passing_layers), 2)
+
+    def test_checkpoint_rejects_ambiguous_names(self):
+        """Reject checkpoints that supply both names for the same setting or weight."""
+        checkpoint = self.checkpoint_with_names()
+        checkpoint["architecture"]["blocks"] = 3
+        with self.assertRaisesRegex(ValueError, "both blocks and num_message_passing_layers"):
+            build_checkpoint_model(checkpoint)
+        for legacy_first in (False, True):
+            with self.subTest(legacy_first=legacy_first):
+                checkpoint = self.checkpoint_with_names()
+                weights = checkpoint["model_state_dict"]
+                current_name = next(name for name in weights if name.startswith("core.message_passing_layers."))
+                legacy_name = current_name.replace("core.message_passing_layers.", "core.processor_blocks.")
+                weights[legacy_name] = weights[current_name]
+                if legacy_first:
+                    checkpoint["model_state_dict"] = dict(reversed(list(weights.items())))
+                with self.assertRaisesRegex(ValueError, "duplicate weight"):
+                    build_checkpoint_model(checkpoint)
+
+    def test_checkpoint_weights_remain_strict(self):
+        """Reject missing, unexpected, and incorrectly shaped weights after renaming."""
+        for legacy in (False, True):
+            for problem in ("missing", "extra", "shape"):
+                with self.subTest(legacy=legacy, problem=problem):
+                    checkpoint = self.checkpoint_with_names(legacy, legacy)
+                    weights = checkpoint["model_state_dict"]
+                    name = next(name for name in weights if ".edge_mlp." in name)
+                    if problem == "missing":
+                        del weights[name]
+                    elif problem == "extra":
+                        weights["unexpected.weight"] = torch.zeros(1)
+                    else:
+                        weights[name] = torch.zeros(1)
+                    with self.assertRaises(RuntimeError):
+                        build_checkpoint_model(checkpoint)
+
+    def test_legacy_checkpoint_torchscript_reload(self):
+        """Save a migrated model as TorchScript and reload identical predictions."""
+        loaded = build_checkpoint_model(self.checkpoint_with_names(True, True)).eval()
+        output = self.root / "migrated_model.pt"
+        torch.jit.save(torch.jit.script(loaded), str(output))
+        reloaded = torch.jit.load(str(output))
+        torch.testing.assert_close(
+            reloaded(self.graph)["node:delta_u"], self.model(self.graph)["node:delta_u"], rtol=0, atol=0
+        )
 
 
 if __name__ == "__main__":

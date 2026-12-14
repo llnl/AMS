@@ -38,12 +38,14 @@ class DifferentPhysicsModel(torch.nn.Module):
         num_global_features = 1  # One input shared by the test graph.
         num_node_outputs = 2  # Two predicted test values per point.
         latent_dim = 8  # Width of the small model's internal summaries.
+        num_message_passing_layers = 3  # Neighbor-information exchange rounds.
         self.core = MGNCore(
             node_dim=num_node_features,
             edge_dim=num_edge_features,
             global_dim=num_global_features,
             output_dim=num_node_outputs,
             latent_dim=latent_dim,
+            num_message_passing_layers=num_message_passing_layers,
         )
 
     def forward(self, graph: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
