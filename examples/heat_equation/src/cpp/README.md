@@ -6,7 +6,7 @@ The program represents one temperature per mesh vertex. At each step it asks AMS
 | --- | --- |
 | [main.cpp](main.cpp) | Implements heat_equation options, selects reference/recording/surrogate mode, checks that surrogate steps use the model before applying them, advances steps, and writes final files. |
 | [heat_solver.hpp](heat_solver.hpp) | Declares heat settings and HeatSolver, which stores temperatures, time, and numerical solve count. |
-| [heat_solver.cpp](heat_solver.cpp) | Initializes the warm spot, computes numerical next-step changes, and applies accepted changes with zero outside temperatures. |
+| [heat_solver.cpp](heat_solver.cpp) | Checks that the input mesh is 2D before constructing the finite-element space, initializes the warm spot, computes numerical next-step changes, and applies accepted changes with zero outside temperatures. |
 | [heat_features.hpp](heat_features.hpp) | Declares the heat input-format label, cached input graph, and temperature-change array conversion. |
 | [heat_features.cpp](heat_features.cpp) | Creates the heat input arrays once, then refreshes only the temperatures and current time before each evaluation. |
 | [model_contract.hpp](model_contract.hpp) | Checks that an exported model declares the supported heat input columns and edge convention. |

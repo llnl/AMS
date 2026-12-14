@@ -5,7 +5,7 @@ Each command has a main function that reads its options and runs one task. See t
 | File or directory | What it does |
 | --- | --- |
 | [__init__.py](__init__.py) | Identifies the workflow package. |
-| [generate.py](generate.py) | heat-generate-data creates Cartesian meshes, records numerical trajectories, and writes/checks their inventory. |
+| [generate.py](generate.py) | Checks all requested meshes before a heat solve, records each simulation's inputs and numerical answers, and saves mesh copies with an inventory of the trajectories, generation settings and mesh sizes/shapes. |
 | [train.py](train.py) | heat-train learns from recorded answers and saves the model with lowest validation error. It can stop at a requested validation error and reports how many updates were completed. |
 | [evaluate.py](evaluate.py) | heat-evaluate compares one-step predictions with recorded answers and writes error metrics; also supplies helpers used during training. |
 | [export.py](export.py) | heat-export turns the selected checkpoint into a TorchScript model AMS can run from C++. |

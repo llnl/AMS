@@ -5,4 +5,7 @@ These tests check small constructed examples of mesh geometry, recordings, and s
 | File or directory | What it does |
 | --- | --- |
 | [cpp/](cpp/README.md) | MFEM geometry, boundary mapping, and field-sampling checks. |
-| [python/](python/README.md) | Mesh-writing, recording-reader, and statistics checks. |
+| [python/](python/README.md) | Mesh generation/quality/identity, campaign syntax, recording-reader, statistics and model checks. |
+| [integration/](integration/README.md) | Checks Python-generated meshes with the independent MFEM C++ reader and graph builder. |
+
+Run numerical mesh/model/C++ tests in a compute-node allocation. The configuration-only campaign tests can run locally; their commands are listed in the Python directory.

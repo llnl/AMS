@@ -19,27 +19,33 @@
 
 namespace ams::examples
 {
-/// Stored coordinates and connections for a mesh with one scalar per vertex.
+/// Store point locations, connections and outside-boundary flags for a mesh.
+/// The solver supplies one number per point; the physics example chooses its meaning.
 /// Each MFEM connection appears forward then reverse, in adjacent entries.
 /// Rebuild this object if the mesh changes.
-struct P1VertexGraph {
+struct VertexGraph {
   /// Number of mesh vertices (N).
   int nodes;
-  /// Number of directed connections (E), twice the MFEM edge count.
+  /// Element dimension: 1 for lines, 2 for areas, 3 for solids.
+  int dimension;
+  /// Number of coordinates per point (D, between dimension and 3).
+  int space_dimension;
+  /// Number of directed connections (E), twice the edge/1D segment count.
   int edges;
-  /// x/y positions of each vertex, stored row by row as [N, 2].
+  /// Vertex coordinates stored row by row as [N, D].
   std::vector<float> coordinates;
   /// Connections [2, E]: all source indices, then all destination indices.
   /// Stored once in an owning AMS tensor and shared by assembled graphs.
   ams::AMSTensor edge_index;
-  /// Per-connection [E, 3] rows: destination-minus-source dx, dy, then length.
+  /// Per-connection [E, D+1] rows: destination-minus-source displacement, then length.
   std::vector<float> geometry;
   /// True for each vertex on an outside boundary.
   std::vector<bool> boundary;
 
   /// Read and store the mesh coordinates, connections, lengths, and boundary flags.
-  /// Require a supported serial scalar 2D H1/P1 space with vertex-indexed values.
-  P1VertexGraph(const mfem::Mesh& mesh, const mfem::FiniteElementSpace& space);
+  /// space describes the solver's values: one number per point with matching indices.
+  /// ValidateVertexSpace checks that the mesh and numerical representation are supported.
+  VertexGraph(const mfem::Mesh& mesh, const mfem::FiniteElementSpace& space);
   /// Return an AMS graph combining stored connections with the supplied arrays.
   /// node_features has N rows; edge_features has E rows. global_features describes
   /// the entire graph. Feature arrays are moved into the result. Connectivity is

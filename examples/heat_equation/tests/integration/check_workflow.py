@@ -21,6 +21,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+
 import torch
 from heat_example.data.contract import FEATURE_CONTRACT
 from heat_example.data.corpus import Corpus
@@ -67,6 +68,9 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--device", default="cpu")
+    parser.add_argument("--max-steps", type=int, default=80, help="Number of training updates")
+    parser.add_argument("--val-frequency", type=int, default=20, help="Updates between validation checks")
+    parser.add_argument("--latent-dim", type=int, default=64, help="Width of the model's internal summaries")
     args = parser.parse_args()
     binary = args.heat_binary.resolve()
     output = args.output_dir.resolve()
@@ -82,9 +86,11 @@ def main():
         "--device",
         args.device,
         "--max-steps",
-        80,
+        args.max_steps,
         "--val-frequency",
-        20,
+        args.val_frequency,
+        "--latent-dim",
+        args.latent_dim,
     )
     command(
         "evaluate",

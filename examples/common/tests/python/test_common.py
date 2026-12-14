@@ -17,8 +17,9 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+
 import torch
-from mfem_tools.mesh import mesh_identity, structured_square, write_mesh
+from mfem_tools import mesh_identity, read_mesh, structured_mesh, write_mesh
 from surrogate_data.jsondb import read_tensor
 from surrogate_data.statistics import RunningStatistics
 from surrogate_export.torchscript import export_model
@@ -65,11 +66,11 @@ class CommonTests(unittest.TestCase):
         stats.update(values[1:])
         np.testing.assert_allclose(stats.result()["mean"], values.mean(axis=0))
         self.assertEqual(stats.result()["std"][1], 1.0)
-        points, triangles, boundary = structured_square(3)
+        mesh = structured_mesh("triangle", 3)
         with tempfile.TemporaryDirectory() as directory:
-            write_mesh(Path(directory) / "grid.mesh", points, triangles, boundary)
+            write_mesh(Path(directory) / "grid.mesh", mesh)
             self.assertEqual(
-                mesh_identity(points, triangles, boundary), mesh_identity(points.copy(), triangles, boundary)
+                mesh_identity(mesh), mesh_identity(read_mesh(Path(directory) / "grid.mesh"))
             )
 
     def test_numpy_reader_is_independent_and_rejects_corruption(self):

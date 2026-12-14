@@ -10,7 +10,7 @@
 
 #include "heat_features.hpp"
 
-#include "mfem/p1_vertex_graph.hpp"
+#include "mfem/vertex_graph.hpp"
 
 namespace heat
 {
@@ -19,7 +19,7 @@ namespace
 /// Create the initial heat inputs, keeping the mesh connectivity storage alive.
 ams::AMSHomogeneousGraph CreateHeatGraph(const HeatSolver& solver)
 {
-  ams::examples::P1VertexGraph topology(solver.Mesh(), solver.Space());
+  ams::examples::VertexGraph topology(solver.Mesh(), solver.Space());
   auto graph = topology.Assemble(
       ams::AMSTensor::create<float>({topology.nodes, 7}, {7, 1}, ams::AMS_HOST),
       ams::AMSTensor::create<float>({topology.edges, 4}, {4, 1}, ams::AMS_HOST),

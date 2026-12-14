@@ -16,6 +16,8 @@ task_build=${HEAT_BUILD_DIR:-"$task_root/examples/heat_equation/build-validation
 task_output=${HEAT_VALIDATION_DIR:-"$task_root/examples/heat_equation/runs/validation"}
 task_device=${HEAT_GPU_DEVICE:-cuda}
 
+# Fail early if the existing environment lacks a required Python dependency.
+"$task_python" -c 'import numpy, scipy, torch; print("NumPy", numpy.__version__, "SciPy", scipy.__version__, "PyTorch", torch.__version__)'
 # Make local Python commands available without changing installed dependencies.
 "$task_python" -m pip install --no-build-isolation --no-deps \
   -e "$task_root/examples/common" -e "$task_root/examples/heat_equation"
@@ -28,10 +30,21 @@ cmake --build "$task_build" --parallel 4
 ctest --test-dir "$task_build" --output-on-failure -R '^(examples_mfem_graph|heat_physics_and_commit)$'
 "$task_python" -m unittest discover -s "$task_root/examples/common/tests/python"
 "$task_python" -m unittest discover -s "$task_root/examples/heat_equation/tests/python"
+# Check generated files with MFEM, including heat dimension rejection.
+"$task_python" "$task_root/examples/common/tests/integration/check_meshes.py" \
+  --graph-binary "$task_build/common/test_mfem_graph" --heat-binary "$task_build/heat_equation"
 # Train/export/check a fresh workflow for CPU, then for the selected GPU.
 for task_backend in cpu "$task_device"; do
   "$task_python" "$task_root/examples/heat_equation/tests/integration/check_workflow.py" \
     --heat-binary "$task_build/heat_equation" \
     --config "$task_root/examples/heat_equation/configurations/baseline.json" \
     --output-dir "$task_output/$task_backend" --device "$task_backend"
+  "$task_python" "$task_root/examples/heat_equation/tests/integration/check_workflow.py" \
+    --heat-binary "$task_build/heat_equation" \
+    --config "$task_root/examples/heat_equation/configurations/irregular.json" \
+    --output-dir "$task_output/irregular-$task_backend" --device "$task_backend" \
+    --max-steps 4 --val-frequency 2 --latent-dim 8
 done
+# Check graph storage lifetime under Valgrind after the normal tests pass.
+valgrind --leak-check=full --errors-for-leak-kinds=definite \
+  --error-exitcode=1 "$task_build/common/test_mfem_graph"

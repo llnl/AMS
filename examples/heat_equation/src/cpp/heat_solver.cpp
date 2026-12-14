@@ -16,6 +16,20 @@
 
 namespace heat
 {
+namespace
+{
+/// Load only a 2D heat mesh before constructing the dimension-specific FE space.
+std::unique_ptr<mfem::Mesh> LoadHeatMesh(const std::string& path,
+                                         int cells,
+                                         int refinements)
+{
+  auto mesh = ams::examples::LoadMesh(path, cells, refinements);
+  if (mesh->Dimension() != 2 || mesh->SpaceDimension() != 2)
+    throw std::invalid_argument(
+        "The heat example requires a two-dimensional mesh");
+  return mesh;
+}
+}  // namespace
 /// Return the requested stationary heating function, rejecting unknown modes.
 ams::examples::ScalarField SourceField(const std::string& mode)
 {
@@ -37,7 +51,7 @@ HeatSolver::HeatSolver(const std::string& mesh,
                        const Configuration& configuration)
     : configuration_(configuration),
       dt_(dt),
-      mesh_(ams::examples::LoadMesh(mesh, cells, refinements)),
+      mesh_(LoadHeatMesh(mesh, cells, refinements)),
       space_(mesh_.get(), &collection_),
       state_(&space_),
       conductivity_(configuration.conductivity),
@@ -51,7 +65,7 @@ HeatSolver::HeatSolver(const std::string& mesh,
       configuration.conductivity <= 0.0)
     throw std::invalid_argument(
         "dt and conductivity must be finite and positive");
-  ams::examples::ValidateP1Space(*mesh_, space_);
+  ams::examples::ValidateVertexSpace(*mesh_, space_);
   mfem::Array<int> attributes(
       mesh_->bdr_attributes.Size() ? mesh_->bdr_attributes.Max() : 0);
   attributes = 1;

@@ -49,7 +49,8 @@ corpus/
 | `summary.json` | Time, settings, number of completed steps, and numerical solve count. |
 
 `dataset_index.json` lists these trajectories and their groups. It includes
-fingerprints of meshes and saved numbers so training can detect changed data.
+fingerprints of meshes and saved numbers, plus mesh-generation settings and
+geometry-quality summaries so training can detect changed data.
 You can move the complete corpus to another directory; keep its contents
 together. [Data format](data_format.md) explains the recorded columns.
 
@@ -91,3 +92,44 @@ Both commands write `mesh.mesh`, `solution.gf`, and `summary.json`. The recordin
 command also writes an AMS recording inventory and numerical arrays. A single
 recording does not contain the grouped `dataset_index.json` required by
 `heat-train`; use `heat-generate-data` for the training corpus.
+
+## Record irregular and quadrilateral examples
+
+With the software installed/built, run the tiny irregular campaign from the
+repository root inside a compute-node allocation:
+
+```bash
+heat-generate-data --heat-binary examples/heat_equation/build/heat_equation \
+  --config examples/heat_equation/configurations/irregular.json \
+  --output-dir examples/heat_equation/runs/irregular_corpus
+heat-train --corpus examples/heat_equation/runs/irregular_corpus \
+  --output-dir examples/heat_equation/runs/irregular_model --device cpu \
+  --max-steps 4 --val-frequency 2 --latent-dim 8
+heat-evaluate --checkpoint examples/heat_equation/runs/irregular_model/checkpoint_best.pt \
+  --corpus examples/heat_equation/runs/irregular_corpus --split test --device cpu \
+  --output examples/heat_equation/runs/irregular_model/test_error.json
+heat-export --checkpoint examples/heat_equation/runs/irregular_model/checkpoint_best.pt \
+  --output examples/heat_equation/runs/irregular_model/model.pt --device cpu
+examples/heat_equation/build/heat_equation --mode surrogate \
+  --model examples/heat_equation/runs/irregular_model/model.pt \
+  --mesh examples/heat_equation/runs/irregular_corpus/test_000.mesh \
+  --num-steps 2 --time-step 0.01 --conductivity 1.0 --source-mode none \
+  --output-dir examples/heat_equation/runs/irregular_surrogate
+```
+
+The corpus has two random triangular training meshes, one separate random
+validation mesh and one quadrilateral test mesh. Each records two steps. Four
+training updates and a small internal model width exercise the workflow; these
+settings do not establish useful prediction accuracy. For a scientific training
+campaign, choose representative meshes and longer trajectories/training, inspect
+held-out errors and assess accumulated error in complete simulations.
+
+The [configuration directory](../configurations/README.md) describes every
+request type. The [common mesh walkthrough](../../common/docs/mesh_generation.md)
+explains point sampling, quality controls, mesh files and expanded campaigns.
+Every mesh is checked before any numerical solver is launched. Invalid meshes
+or a repeated mesh across groups fail without creating the corpus. Input file
+paths are relative to the JSON configuration file, and normalized mesh copies
+are saved in the corpus so the original files are unnecessary after generation.
+The inventory's optional `generation` and `mesh_quality` fields describe these
+choices. The recorded heat columns and corpus version remain unchanged.

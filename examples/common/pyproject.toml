@@ -1,6 +1,6 @@
 # Install the shared examples as five directly importable Python packages.
 # The distribution name ams-example-tools is used by pip, not by imports.
-# NumPy supports meshes/data; model/export helpers use separately selected PyTorch.
+# NumPy/SciPy support meshes/data; model/export helpers use separately selected PyTorch.
 
 [build-system]
 requires = ["setuptools>=61"]
@@ -10,7 +10,7 @@ build-backend = "setuptools.build_meta"
 name = "ams-example-tools"
 version = "0.1.0"
 requires-python = ">=3.10"
-dependencies = ["numpy"]
+dependencies = ["numpy", "scipy"]
 
 [tool.setuptools.packages.find]
 where = ["src/python"]

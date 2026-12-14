@@ -8,30 +8,41 @@
  * Directed displacement always means destination position minus source position.
  */
 
-#include "mfem/p1_vertex_graph.hpp"
+#include "mfem/vertex_graph.hpp"
 
 #include <cmath>
 #include <stdexcept>
 
 namespace ams::examples
 {
+namespace
+{
+/// Validate before allocating graph arrays, then return the number of vertices.
+int ValidatedNodes(const mfem::Mesh& mesh,
+                   const mfem::FiniteElementSpace& space)
+{
+  ValidateVertexSpace(mesh, space);
+  return mesh.GetNV();
+}
+}  // namespace
 /// Store coordinates and both directions of each connection from mesh/space.
-P1VertexGraph::P1VertexGraph(const mfem::Mesh& mesh,
-                             const mfem::FiniteElementSpace& space)
-    : nodes(mesh.GetNV()),
-      edges(2 * mesh.GetNEdges()),
-      coordinates(2 * nodes),
+VertexGraph::VertexGraph(const mfem::Mesh& mesh,
+                         const mfem::FiniteElementSpace& space)
+    : nodes(ValidatedNodes(mesh, space)),
+      dimension(mesh.Dimension()),
+      space_dimension(mesh.SpaceDimension()),
+      edges(2 * (dimension == 1 ? mesh.GetNE() : mesh.GetNEdges())),
+      coordinates(space_dimension * nodes),
       edge_index(ams::AMSTensor::create<int64_t>({2, edges},
                                                  {edges, 1},
                                                  ams::AMS_HOST)),
-      geometry(3 * edges),
+      geometry((space_dimension + 1) * edges),
       boundary(nodes, false)
 {
-  ValidateP1Space(mesh, space);
   auto* connectivity = edge_index.data<int64_t>();
   for (int vertex = 0; vertex < nodes; ++vertex)
-    for (int axis = 0; axis < 2; ++axis)
-      coordinates[2 * vertex + axis] =
+    for (int axis = 0; axis < space_dimension; ++axis)
+      coordinates[space_dimension * vertex + axis] =
           static_cast<float>(mesh.GetVertex(vertex)[axis]);
   for (int element = 0; element < mesh.GetNBE(); ++element) {
     mfem::Array<int> vertices;
@@ -39,9 +50,12 @@ P1VertexGraph::P1VertexGraph(const mfem::Mesh& mesh,
     for (int vertex : vertices)
       boundary[vertex] = true;
   }
-  for (int edge = 0; edge < mesh.GetNEdges(); ++edge) {
+  for (int edge = 0; edge < edges / 2; ++edge) {
     mfem::Array<int> vertices;
-    mesh.GetEdgeVertices(edge, vertices);
+    if (dimension == 1)
+      mesh.GetElementVertices(edge, vertices);
+    else
+      mesh.GetEdgeVertices(edge, vertices);
     for (int direction = 0; direction < 2; ++direction) {
       const int index = 2 * edge + direction;
       const int source = vertices[direction];
@@ -50,18 +64,23 @@ P1VertexGraph::P1VertexGraph(const mfem::Mesh& mesh,
       connectivity[edges + index] = destination;
       const auto* a = mesh.GetVertex(source);
       const auto* b = mesh.GetVertex(destination);
-      geometry[3 * index] = static_cast<float>(b[0] - a[0]);
-      geometry[3 * index + 1] = static_cast<float>(b[1] - a[1]);
-      geometry[3 * index + 2] =
-          static_cast<float>(std::hypot(b[0] - a[0], b[1] - a[1]));
+      const int width = space_dimension + 1;
+      double squared_length = 0.0;
+      for (int axis = 0; axis < space_dimension; ++axis) {
+        const double displacement = b[axis] - a[axis];
+        geometry[width * index + axis] = static_cast<float>(displacement);
+        squared_length += displacement * displacement;
+      }
+      geometry[width * index + space_dimension] =
+          static_cast<float>(std::sqrt(squared_length));
     }
   }
 }
 
 /// Combine supplied inputs with shared connections, retaining their storage owner.
-ams::AMSHomogeneousGraph P1VertexGraph::Assemble(ams::AMSTensor node_features,
-                                                 ams::AMSTensor edge_features,
-                                                 ams::AMSTensor global_features)
+ams::AMSHomogeneousGraph VertexGraph::Assemble(ams::AMSTensor node_features,
+                                               ams::AMSTensor edge_features,
+                                               ams::AMSTensor global_features)
 {
   if (node_features.dim() != 2 || node_features.shape()[0] != nodes ||
       edge_features.dim() != 2 || edge_features.shape()[0] != edges)

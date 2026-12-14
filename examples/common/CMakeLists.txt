@@ -10,7 +10,7 @@ include(CTest)
 
 add_library(ams_examples_mfem
   src/cpp/mfem/mesh.cpp
-  src/cpp/mfem/p1_vertex_graph.cpp
+  src/cpp/mfem/vertex_graph.cpp
   src/cpp/mfem/field_sampling.cpp)
 target_compile_features(ams_examples_mfem PUBLIC cxx_std_17)
 target_include_directories(ams_examples_mfem PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/cpp)

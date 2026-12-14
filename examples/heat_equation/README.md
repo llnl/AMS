@@ -3,7 +3,7 @@
 This example simulates heat spreading across a square. It starts with a warm spot
 near `(0.3, 0.3)` and keeps the outside edges at temperature zero. At each time
 step it computes how much the temperature changes at each mesh point. A **mesh**
-is the collection of points and triangles used to represent the square.
+is the collection of points and connected triangles or quadrilaterals used to represent the square.
 
 You first record answers from a numerical solver, then teach a **surrogate model**
 to predict those temperature changes. Finally, you run the learned model inside
@@ -36,7 +36,7 @@ You need:
 - AMS built with `ENABLE_TORCH=ON`. GPU prediction also needs the corresponding
   `ENABLE_CUDA=ON` or `ENABLE_HIP=ON` build.
 - Serial, double-precision MFEM and its CMake package.
-- A C++17 compiler, CMake 3.21+, Python 3.10+, NumPy, PyTorch 2.6+, and setuptools.
+- A C++17 compiler, CMake 3.21+, Python 3.10+, NumPy, SciPy, PyTorch 2.6+, and setuptools.
 
 Select your CPU, CUDA, or ROCm PyTorch installation first. AMS's C++ PyTorch
 library (libTorch) must match the Python PyTorch installation and GPU backend.
@@ -110,7 +110,8 @@ The [training guide](docs/train_model.md#choose-cpu-or-gpu) and
 [export guide](docs/run_surrogate.md#use-a-gpu) include complete GPU commands.
 
 The supported problem has one temperature per vertex of a two-dimensional mesh,
-with linear interpolation inside each triangle (MFEM's scalar H1/P1 space).
+with order-one H1 interpolation: linear on triangles and bilinear on
+quadrilaterals. The numerical solve and model still have one temperature per vertex.
 Conductivity is constant, the source is stationary, outside temperatures are
 zero, and time stepping uses backward Euler. Source options and simulation
 settings are explained in [configurations](configurations/README.md).
@@ -120,7 +121,7 @@ settings are explained in [configurations](configurations/README.md).
 | File or directory | Contents |
 | --- | --- |
 | [docs/](docs/README.md) | Step-by-step guides and a description of saved data. |
-| [configurations/](configurations/README.md) | The baseline simulation settings, with every JSON setting explained. |
+| [configurations/](configurations/README.md) | Baseline Cartesian and tiny irregular/quadrilateral campaigns, with JSON settings explained. |
 | [src/](src/README.md) | The heat solver, prediction model, and command implementations. |
 | [tests/](tests/README.md) | Checks of mesh data, heat steps, and the complete workflow. |
 | [CMakeLists.txt](CMakeLists.txt) | Builds the C++ program and tests, including shared MFEM helpers. |
@@ -130,3 +131,8 @@ settings are explained in [configurations](configurations/README.md).
 For a complete compute-node check, use the [validation
 instructions](tests/integration/README.md). Tools shared with other physics
 examples are in [common](../common/README.md).
+
+For meshes beyond the Cartesian baseline, use [irregular data generation](docs/generate_data.md#record-irregular-and-quadrilateral-examples).
+The [common mesh guide](../common/docs/mesh_generation.md) covers all 1D/2D/3D
+geometries, but the heat solver itself remains two-dimensional. The tiny irregular
+campaign is a workflow check, rather than a dataset intended for accurate training.

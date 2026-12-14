@@ -6,7 +6,7 @@ can use the same tools with its own inputs and predicted quantities.
 
 | Directory | What it contains |
 | --- | --- |
-| [mfem_tools/](mfem_tools/README.md) | Functions that create a square mesh divided into triangles and save it in a file MFEM can read. |
+| [mfem_tools/](mfem_tools/README.md) | Functions that create regular or random meshes in 1D/2D/3D, read/save MFEM files, recognize matching meshes, and check connections and shapes. |
 | [surrogate_data/](surrogate_data/README.md) | Functions that read simulation inputs and solver answers recorded by AMS, and calculate averages and spreads used to rescale training data. |
 | [surrogate_models/](surrogate_models/README.md) | A model that predicts values at each mesh point using inputs at that point and its connected neighbors. |
 | [surrogate_training/](surrogate_training/README.md) | Helpers for choosing the CPU or GPU used to train or run a model. The training loop currently lives in the heat example. |
@@ -23,11 +23,11 @@ Install all five packages from the repository root:
 python3 -m pip install --no-build-isolation --no-deps -e examples/common
 ```
 
-NumPy and setuptools must already be installed. The model, CPU/GPU, and export
+NumPy, SciPy and setuptools must already be installed. The model, CPU/GPU, and export
 tools also require PyTorch. Import functions using the directory names shown
-above, such as `from mfem_tools.mesh import structured_square`.
+above, such as `from mfem_tools import structured_mesh`.
 
-The [mesh guide](../../docs/mfem_graphs.md) and [Python component
+The [mesh generation guide](../../docs/mesh_generation.md) and [Python component
 guide](../../docs/surrogate_training.md) contain usage examples. See the
 [common overview](../../README.md) for installation details and the shared C++
 tools.

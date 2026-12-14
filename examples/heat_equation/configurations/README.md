@@ -15,8 +15,8 @@ settings. See [data generation](../docs/generate_data.md) for the command.
 | `source` | `"none"` | Stationary heating function: `none`, `constant`, or `gaussian`. |
 
 Each square cell is split into two triangles. A grid with `c` cells per side has
-`(c+1)^2` points and `2*c^2` triangles. Grid sizes must be at least 2, and a mesh
-family must belong to only one data group.
+`(c+1)^2` points and `2*c^2` triangles. Grid sizes must be at least 2, and the same mesh
+must belong to only one data group.
 
 `none` adds no heating. `constant` adds source value 1 everywhere. `gaussian`
 adds a smooth localized source centered at `(0.5, 0.5)` with peak 10; its value is
@@ -59,3 +59,31 @@ heat-evaluate --checkpoint examples/heat_equation/runs/constant_model/checkpoint
 This learns and checks temperature changes for `source="constant"`. A subsequent
 C++ run using this model should also specify `--source-mode constant`. Model
 learning options belong to [the training command](../docs/train_model.md#options).
+
+## Irregular triangles and quadrilaterals
+
+[irregular.json](irregular.json) is a small workflow-check configuration. It uses
+16 random interior points per triangular mesh, train seeds 11/12, validation seed
+21, and a 4-by-4 quadrilateral test grid. Each mesh records two time steps: four
+training cases, two validation cases, and two test cases. This exercises irregular
+geometry and quadrilateral inputs while keeping numerical validation small.
+
+The `meshes` lists also accept objects:
+
+| Request | What it selects |
+| --- | --- |
+| `{"kind":"structured","geometry":"quadrilateral","cells":[4,8]}` | A regular grid with four x cells and eight y cells; heat accepts triangle or quadrilateral geometry. |
+| `{"kind":"random","dimension":2,"interior_points":[64,128],"seeds":[11,12]}` | Four random triangular meshes, ordered (64,11), (64,12), (128,11), (128,12). Boundary points are additional to the requested interior counts. |
+| `{"kind":"file","path":"meshes/input.mesh"}` | A straight-sided MFEM mesh, resolved relative to this configuration file. It is copied into the corpus for later use. |
+
+Integer grid requests retain their baseline meaning. Structured `cells` can be
+an integer repeated along each axis or a list of axis sizes. Random requests
+accept `sampling`, `boundary_resolution`, separation/clearance factors and retry
+limits. Every object can set `quality_limits`; angle/radius limits are available
+for triangles. The [common mesh guide](../../common/docs/mesh_generation.md)
+explains all controls, metric definitions and larger campaign examples.
+
+All mesh syntax, geometry, quality, heat restrictions and cross-group duplicate
+identifiers are checked before the first heat solve. Keep seeds and meshes
+disjoint across groups. A file and generated mesh with the same contents are
+also duplicates, even if vertices/elements have been renumbered.
