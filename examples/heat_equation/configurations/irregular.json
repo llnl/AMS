@@ -1,0 +1,11 @@
+{
+  "meshes": {
+    "train": [{"kind": "random", "dimension": 2, "interior_points": 16, "seeds": [11, 12]}],
+    "validation": [{"kind": "random", "dimension": 2, "interior_points": 16, "seeds": [21]}],
+    "test": [{"kind": "structured", "geometry": "quadrilateral", "cells": [4, 4]}]
+  },
+  "steps": 2,
+  "dt": 0.01,
+  "conductivity": 1.0,
+  "source": "none"
+}
