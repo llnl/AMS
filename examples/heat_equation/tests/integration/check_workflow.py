@@ -70,7 +70,14 @@ def main():
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--max-steps", type=int, default=80, help="Number of training updates")
     parser.add_argument("--val-frequency", type=int, default=20, help="Updates between validation checks")
-    parser.add_argument("--latent-dim", type=int, default=64, help="Width of the model's internal summaries")
+    parser.add_argument(
+        "--latent-feature-dim",
+        "--latent-dim",
+        dest="latent_feature_dim",
+        type=int,
+        default=64,
+        help="Number of features in each internal point and connection summary",
+    )
     args = parser.parse_args()
     binary = args.heat_binary.resolve()
     output = args.output_dir.resolve()
@@ -89,8 +96,8 @@ def main():
         args.max_steps,
         "--val-frequency",
         args.val_frequency,
-        "--latent-dim",
-        args.latent_dim,
+        "--latent-feature-dim",
+        args.latent_feature_dim,
     )
     command(
         "evaluate",

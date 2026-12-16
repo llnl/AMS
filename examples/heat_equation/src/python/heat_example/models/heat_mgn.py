@@ -27,14 +27,26 @@ class HeatMGN(nn.Module):
     current temperatures to obtain a proposed next simulation state.
     """
 
-    def __init__(self, normalization, latent_dim=64, num_message_passing_layers=2):
+    def __init__(
+        self,
+        normalization,
+        latent_feature_dim=64,
+        num_message_passing_layers=2,
+        *,
+        mlp_hidden_dims=None,
+        latent_layer_norm=False,
+    ):
         """Create a heat predictor using saved input/output averages and scales.
 
         normalization contains the statistics computed from training data.
-        latent_dim selects the width of internal learned summaries.
+        latent_feature_dim selects the width of internal learned summaries.
         num_message_passing_layers selects the number of neighbor-information
         exchange rounds. Each round updates connections, collects incoming
         connection information, and updates points.
+        mlp_hidden_dims selects the intermediate widths of the smaller
+        learned functions; None uses one layer as wide as latent_feature_dim,
+        and [] uses direct transformations. latent_layer_norm optionally rescales
+        internal summaries, without changing the physical output scale.
         """
         super().__init__()
         # Point inputs: x, y, temperature, conductivity, source,
@@ -51,8 +63,10 @@ class HeatMGN(nn.Module):
             edge_dim=num_edge_features,
             global_dim=num_global_features,
             output_dim=num_node_outputs,
-            latent_dim=latent_dim,
+            latent_feature_dim=latent_feature_dim,
             num_message_passing_layers=num_message_passing_layers,
+            mlp_hidden_dims=mlp_hidden_dims,
+            latent_layer_norm=latent_layer_norm,
         )
         for kind in ["node", "edge", "global", "target"]:
             for field in ["mean", "std"]:
@@ -86,15 +100,22 @@ def build_checkpoint_model(checkpoint):
     Older checkpoints call the exchange-round count blocks and store its
     weights under core.processor_blocks. Translate those names while loading;
     the checkpoint dictionary and its weight arrays are not modified.
+    Translate the older summary-width setting latent_dim to latent_feature_dim.
+    Missing MLP settings use the original defaults: one intermediate layer
+    as wide as latent_feature_dim, with latent normalization disabled.
     Reject duplicate names and missing, extra, or incorrectly shaped weights.
     """
     if checkpoint.get("format_version") != 1 or checkpoint.get("feature_contract") != FEATURE_CONTRACT:
         raise ValueError("Requires a new directed-edge heat checkpoint")
     architecture = dict(checkpoint["architecture"])
-    if "blocks" in architecture:
-        if "num_message_passing_layers" in architecture:
-            raise ValueError("Checkpoint contains both blocks and num_message_passing_layers")
-        architecture["num_message_passing_layers"] = architecture.pop("blocks")
+    for legacy_name, current_name in (
+        ("latent_dim", "latent_feature_dim"),
+        ("blocks", "num_message_passing_layers"),
+    ):
+        if legacy_name in architecture:
+            if current_name in architecture:
+                raise ValueError(f"Checkpoint contains both {legacy_name} and {current_name}")
+            architecture[current_name] = architecture.pop(legacy_name)
 
     legacy_prefix = "core.processor_blocks."
     current_prefix = "core.message_passing_layers."

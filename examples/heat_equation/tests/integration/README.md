@@ -111,10 +111,10 @@ python3 examples/heat_equation/tests/integration/check_workflow.py \
   --heat-binary examples/heat_equation/build/heat_equation \
   --config examples/heat_equation/configurations/irregular.json \
   --output-dir examples/heat_equation/runs/irregular_validation --device cpu \
-  --max-steps 4 --val-frequency 2 --latent-dim 8
+  --max-steps 4 --val-frequency 2 --latent-feature-dim 8
 ```
 
-`--max-steps`, `--val-frequency` and `--latent-dim` select training updates,
+`--max-steps`, `--val-frequency` and `--latent-feature-dim` select training updates,
 validation interval and the width of internal model summaries. Omitting them
 retains the Cartesian check defaults of 80, 20 and 64. Use `--device cuda` for
 the corresponding GPU check. See [common interoperability](../../../common/tests/integration/README.md)

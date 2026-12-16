@@ -22,6 +22,8 @@ import torch
 import torch.nn as nn
 from torch import Tensor
 
+from .architecture import resolve_mgn_architecture
+
 
 class MLP(nn.Module):
     """A small learned function that maps a row of numbers to another row.
@@ -93,14 +95,14 @@ class MessagePassingLayer(nn.Module):
 
     def __init__(
         self,
-        latent_dim: int,
+        latent_feature_dim: int,
         global_dim: int,
         mlp_hidden_dims=None,
         latent_layer_norm: bool = False,
     ):
         """Create the learned point and connection update functions.
 
-        latent_dim is the number of numbers in each internal summary.
+        latent_feature_dim counts the learned features in each internal summary.
         global_dim is the count of inputs shared by the whole graph.
         mlp_hidden_dims and latent_layer_norm choose the internal functions.
         """
@@ -108,22 +110,22 @@ class MessagePassingLayer(nn.Module):
 
         # Resolve default
         if mlp_hidden_dims is None:
-            mlp_hidden_dims = [latent_dim]
+            mlp_hidden_dims = [latent_feature_dim]
 
         # Compute input dimensions for edge and node update MLPs
-        edge_update_input_dim = 3 * latent_dim + global_dim
-        node_update_input_dim = 2 * latent_dim + global_dim
+        edge_update_input_dim = 3 * latent_feature_dim + global_dim
+        node_update_input_dim = 2 * latent_feature_dim + global_dim
 
         self.edge_mlp = MLP(
             edge_update_input_dim,
             mlp_hidden_dims,
-            latent_dim,
+            latent_feature_dim,
             layer_norm=latent_layer_norm,
         )
         self.node_mlp = MLP(
             node_update_input_dim,
             mlp_hidden_dims,
-            latent_dim,
+            latent_feature_dim,
             layer_norm=latent_layer_norm,
         )
 
@@ -211,7 +213,7 @@ class MGNCore(nn.Module):
         edge_dim: int,
         global_dim: int,
         output_dim: int,
-        latent_dim: int,
+        latent_feature_dim: int,
         num_message_passing_layers: int = 2,
         *,  # Force keyword-only from here
         mlp_hidden_dims=None,
@@ -220,28 +222,35 @@ class MGNCore(nn.Module):
         """Choose input/output column counts and the size of internal summaries.
 
         node_dim, edge_dim, and global_dim count point, connection, and shared
-        inputs. output_dim counts predictions per point. latent_dim controls
+        inputs. output_dim counts predictions per point. latent_feature_dim controls
         summary width; num_message_passing_layers controls the number of
-        neighbor-information exchange rounds. The optional MLP settings
-        configure the learned functions within each round.
+        neighbor-information exchange rounds. mlp_hidden_dims selects the
+        intermediate widths in all MLPs (one layer as wide as latent_feature_dim
+        by default; an empty list selects direct transformations).
+        latent_layer_norm rescales encoder and update-function outputs across
+        their entries; it leaves the decoder's physical output unnormalized.
         """
         super().__init__()
 
-        # Resolve default
-        if mlp_hidden_dims is None:
-            mlp_hidden_dims = [latent_dim]
+        architecture = resolve_mgn_architecture(
+            latent_feature_dim,
+            num_message_passing_layers,
+            mlp_hidden_dims=mlp_hidden_dims,
+            latent_layer_norm=latent_layer_norm,
+        )
+        mlp_hidden_dims = architecture["mlp_hidden_dims"]
 
         # Register encoders, independent message-passing layers, then the decoder.
         self.node_encoder = MLP(
             node_dim,
             mlp_hidden_dims,
-            latent_dim,
+            latent_feature_dim,
             layer_norm=latent_layer_norm,
         )
         self.edge_encoder = MLP(
             edge_dim,
             mlp_hidden_dims,
-            latent_dim,
+            latent_feature_dim,
             layer_norm=latent_layer_norm,
         )
 
@@ -249,7 +258,7 @@ class MGNCore(nn.Module):
         self.message_passing_layers = nn.ModuleList(
             [
                 MessagePassingLayer(
-                    latent_dim,
+                    latent_feature_dim,
                     global_dim,
                     mlp_hidden_dims,
                     latent_layer_norm=latent_layer_norm,
@@ -258,12 +267,12 @@ class MGNCore(nn.Module):
             ]
         )
 
-        self.node_decoder = MLP(latent_dim, mlp_hidden_dims, output_dim)
+        self.node_decoder = MLP(latent_feature_dim, mlp_hidden_dims, output_dim)
 
     def encode(self, node_features: Tensor, edge_features: Tensor) -> Tuple[Tensor, Tensor]:
         """Convert input point and connection rows into internal summary rows.
 
-        Return two tables with latent_dim columns. Point and connection row
+        Return two tables with latent_feature_dim columns. Point and connection row
         counts remain unchanged; summary entries have no fixed physical units.
         """
         return self.node_encoder(node_features), self.edge_encoder(edge_features)

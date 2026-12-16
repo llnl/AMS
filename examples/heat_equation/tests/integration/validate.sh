@@ -43,7 +43,7 @@ for task_backend in cpu "$task_device"; do
     --heat-binary "$task_build/heat_equation" \
     --config "$task_root/examples/heat_equation/configurations/irregular.json" \
     --output-dir "$task_output/irregular-$task_backend" --device "$task_backend" \
-    --max-steps 4 --val-frequency 2 --latent-dim 8
+    --max-steps 4 --val-frequency 2 --latent-feature-dim 8
 done
 # Check graph storage lifetime under Valgrind after the normal tests pass.
 valgrind --leak-check=full --errors-for-leak-kinds=definite \

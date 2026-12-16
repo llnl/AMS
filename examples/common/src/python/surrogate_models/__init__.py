@@ -3,4 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 
-"""Learned graph predictors. mgn supplies a model that combines neighboring point information."""
+"""Learned graph predictors and their settings.
+
+architecture checks model sizes; mgn combines neighboring point information
+to predict outputs. Each physics example defines the input and output meanings.
+"""

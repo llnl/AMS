@@ -35,11 +35,17 @@ python3 -m json.tool examples/heat_equation/runs/baseline/training_report.json
 Look at `training_losses` for individual updates and `validation` for the periodic
 measurements used to select the saved model.
 
-The `architecture` section records `latent_dim`, the width of internal learned
+The `architecture` section records `latent_feature_dim`, the width of internal learned
 summaries, and `num_message_passing_layers`, the number of rounds of information
-exchange between connected points. New runs use this name in both the report
-and checkpoint. Earlier checkpoints use `blocks` for the same count;
-`heat-evaluate` and `heat-export` can load those checkpoints directly.
+exchange between connected points. It also records `mlp_hidden_dims`, the list
+of intermediate widths in the smaller learned functions, and
+`latent_layer_norm`, whether their internal outputs are normalized.
+New runs save all four settings explicitly in both the report and checkpoint,
+including defaults. `heat-evaluate` and `heat-export` reconstruct the saved
+architecture without requiring these options again. Earlier checkpoints use
+`latent_dim` for the summary width and `blocks` for the exchange-round count,
+and may omit the MLP settings. Both commands translate older names and load
+omitted settings with their original defaults.
 
 `updates` is the number of completed weight updates; `max_steps` is the requested
 upper limit. `target_val_mse` records the requested validation error, and
@@ -64,9 +70,64 @@ guide](evaluate_model.md) explains the metrics.
 | `--max-steps` | `500` | Maximum number of weight updates, each using one recorded case. |
 | `--val-frequency` | `25` | How often to measure validation error. |
 | `--target-val-mse` | no target | Stop when normalized validation mean squared error is at or below this value. Accepts finite, nonnegative numbers. |
-| `--latent-dim` | `64` | Width of the model's internal learned summaries. Larger values make a larger model. |
+| `--latent-feature-dim` | `64` | Number of learned features in each internal point and connection summary. Larger values make a larger model. |
+| `--num-message-passing-layers` | `2` | Number of rounds of information exchange between connected points. Must be a positive integer. |
+| `--mlp-hidden-dims` | one layer as wide as `--latent-feature-dim` | Intermediate widths in each smaller learned function (MLP). Supply positive integers such as `64 64`; the option with no widths selects direct transformations. |
+| `--latent-layer-norm` | disabled | Rescale encoder and update-function outputs across each row's entries. Requires `--latent-feature-dim` of at least two. |
 | `--seed` | `42` | Number used to initialize weights and shuffle training cases. |
 | `--normalization` | computed from this corpus | Optional saved statistics file, which must match this corpus's training data. |
+
+The older `--latent-dim` spelling remains an alias for `--latent-feature-dim`,
+so existing training commands continue to work. New reports and checkpoints
+always use the `latent_feature_dim` setting name.
+
+## Choose model sizes
+
+Each point and connection has an internal learned summary containing
+`--latent-feature-dim` numbers. One **message-passing layer** updates connections from
+their endpoints, adds incoming connection information at each point, and
+updates point summaries. `--num-message-passing-layers` repeats this round with
+separate learned weights for each round.
+
+The smaller learned functions inside the network are called **multilayer
+perceptrons (MLPs)**. They transform one row of numbers into another.
+`--mlp-hidden-dims 64 64` gives each MLP two intermediate layers, each with
+64 numbers per row. These layers are used in the point and connection encoders,
+the message-passing update functions, and the point decoder. Their layer count
+differs from the number of exchanges between neighboring points.
+
+For a model with four exchange rounds and two intermediate MLP layers:
+
+```bash
+heat-train --corpus examples/heat_equation/corpus \
+  --output-dir examples/heat_equation/runs/deeper --device cpu \
+  --latent-feature-dim 64 --num-message-passing-layers 4 \
+  --mlp-hidden-dims 64 64 --latent-layer-norm
+```
+
+`--latent-layer-norm` rescales each row produced by the encoders and update MLPs
+using that row's entries, with learned scale and offset. It operates inside
+the network, separately from the training-data statistics used to rescale
+physical inputs. It leaves the decoder's physical output unnormalized.
+The model still returns temperature changes in the original units and keeps
+fixed-temperature points unchanged. This option requires at least two entries
+per internal summary.
+
+For a short run whose MLPs use direct input-to-output transformations, supply
+the width option without any numbers:
+
+```bash
+heat-train --corpus examples/heat_equation/corpus \
+  --output-dir examples/heat_equation/runs/direct --device cpu \
+  --max-steps 50 --mlp-hidden-dims
+```
+
+The report records an empty list, `"mlp_hidden_dims": []`, for this choice.
+When the option is omitted, it records `[64]` with the default summary width.
+Model widths and the exchange-round count must be positive integers; invalid
+settings are rejected before reading the corpus or creating a run directory.
+Increasing sizes creates more learned weights; evaluate the saved model to
+measure whether the change improves predictions on separate data.
 
 ## Stop at a requested validation error
 
@@ -126,7 +187,7 @@ This writes the same types of files under `runs/quick`. A short run exercises
 the workflow; evaluate its saved model before drawing conclusions about accuracy.
 
 The model is a MeshGraphNet: a network that combines each point's information
-with information from connected neighbors. It uses two **message-passing
+with information from connected neighbors. By default it uses two **message-passing
 layers**. Each layer updates connections from their endpoints, adds incoming
 connection information at each point, and updates point summaries. These
 rounds differ from the intermediate layers inside the smaller learned functions

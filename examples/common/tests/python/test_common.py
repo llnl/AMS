@@ -17,7 +17,6 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-
 import torch
 from mfem_tools import mesh_identity, read_mesh, structured_mesh, write_mesh
 from surrogate_data.jsondb import read_tensor
@@ -30,22 +29,24 @@ from surrogate_training.device import resolve_device
 class DifferentPhysicsModel(torch.nn.Module):
     """A tiny graph predictor with two outputs per point for export tests."""
 
-    def __init__(self):
-        """Create a model with input/output widths different from heat's widths."""
+    def __init__(self, *, mlp_hidden_dims=None, latent_layer_norm=False):
+        """Create a model with different input/output widths and optional MLP settings."""
         super().__init__()
         num_node_features = 3  # Arbitrary test inputs at each point.
         num_edge_features = 2  # Arbitrary test inputs for each connection.
         num_global_features = 1  # One input shared by the test graph.
         num_node_outputs = 2  # Two predicted test values per point.
-        latent_dim = 8  # Width of the small model's internal summaries.
+        latent_feature_dim = 8  # Width of the small model's internal summaries.
         num_message_passing_layers = 3  # Neighbor-information exchange rounds.
         self.core = MGNCore(
             node_dim=num_node_features,
             edge_dim=num_edge_features,
             global_dim=num_global_features,
             output_dim=num_node_outputs,
-            latent_dim=latent_dim,
+            latent_feature_dim=latent_feature_dim,
             num_message_passing_layers=num_message_passing_layers,
+            mlp_hidden_dims=mlp_hidden_dims,
+            latent_layer_norm=latent_layer_norm,
         )
 
     def forward(self, graph: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
@@ -100,34 +101,47 @@ class CommonTests(unittest.TestCase):
         """Check that another model shape can be exported and loaded unchanged.
 
         Compare predictions and labels before/after loading, including loading
-        the saved file in a separate Python process.
+        the saved file in a separate Python process. Use the default MLP,
+        direct transformations, and two intermediate layers with normalization.
         """
         torch.manual_seed(7)
-        model = DifferentPhysicsModel().eval()
         graph = {
             "node_features": torch.randn(3, 3),
             "edge_features": torch.randn(4, 2),
             "edge_index": torch.tensor([[0, 1, 1, 2], [1, 0, 2, 1]]),
             "global_features": torch.tensor([0.1]),
         }
-        expected = model(graph)["node:velocity"]
-        self.assertEqual(expected.shape, (3, 2))
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / "model.pt"
-            export_model(model, output, resolve_device("cpu"), {"application": "velocity-test"})
-            model = torch.jit.load(str(output))
-            torch.testing.assert_close(model(graph)["node:velocity"], expected)
-            self.assertEqual(model.get_ams_info()["application"], "velocity-test")
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    "import sys, torch; m=torch.jit.load(sys.argv[1]); assert m.get_ams_info()['application']=='velocity-test'",
-                    str(output),
-                ],
-                check=True,
-                cwd="/tmp",
-            )
+        for widths, normalize in ((None, False), ([], False), ([12, 6], True)):
+            with self.subTest(widths=widths, normalize=normalize):
+                model = DifferentPhysicsModel(mlp_hidden_dims=widths, latent_layer_norm=normalize).eval()
+                expected = model(graph)["node:velocity"]
+                self.assertEqual(expected.shape, (3, 2))
+                with tempfile.TemporaryDirectory() as directory:
+                    output = Path(directory) / "model.pt"
+                    export_model(model, output, resolve_device("cpu"), {"application": "velocity-test"})
+                    model = torch.jit.load(str(output))
+                    torch.testing.assert_close(model(graph)["node:velocity"], expected)
+                    self.assertEqual(model.get_ams_info()["application"], "velocity-test")
+                    subprocess.run(
+                        [
+                            sys.executable,
+                            "-c",
+                            "import sys, torch; m=torch.jit.load(sys.argv[1]); assert m.get_ams_info()['application']=='velocity-test'",
+                            str(output),
+                        ],
+                        check=True,
+                        cwd="/tmp",
+                    )
+
+    def test_explicit_defaults_preserve_initial_weights(self):
+        """Create identical default models from implicit and explicit MLP settings."""
+        torch.manual_seed(7)
+        implicit = DifferentPhysicsModel()
+        torch.manual_seed(7)
+        explicit = DifferentPhysicsModel(mlp_hidden_dims=[8], latent_layer_norm=False)
+        self.assertEqual(list(implicit.state_dict()), list(explicit.state_dict()))
+        for name, weight in implicit.state_dict().items():
+            torch.testing.assert_close(weight, explicit.state_dict()[name], rtol=0, atol=0)
 
     def test_invalid_device(self):
         """Check that an unknown processor name is rejected."""

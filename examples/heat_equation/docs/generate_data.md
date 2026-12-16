@@ -104,7 +104,7 @@ heat-generate-data --heat-binary examples/heat_equation/build/heat_equation \
   --output-dir examples/heat_equation/runs/irregular_corpus
 heat-train --corpus examples/heat_equation/runs/irregular_corpus \
   --output-dir examples/heat_equation/runs/irregular_model --device cpu \
-  --max-steps 4 --val-frequency 2 --latent-dim 8
+  --max-steps 4 --val-frequency 2 --latent-feature-dim 8
 heat-evaluate --checkpoint examples/heat_equation/runs/irregular_model/checkpoint_best.pt \
   --corpus examples/heat_equation/runs/irregular_corpus --split test --device cpu \
   --output examples/heat_equation/runs/irregular_model/test_error.json

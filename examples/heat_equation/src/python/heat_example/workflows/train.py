@@ -24,6 +24,7 @@ from heat_example.data.corpus import Corpus
 from heat_example.data.normalization import compute_normalization, require_normalization
 from heat_example.models.heat_mgn import HeatMGN, normalized_mse
 from heat_example.workflows.evaluate import evaluate, tensor_case
+from surrogate_models.architecture import resolve_mgn_architecture
 from surrogate_training.device import graph_to_device, resolve_device
 
 
@@ -31,8 +32,10 @@ def train(args):
     """Learn from the training examples and save the best validation model.
 
     args contains the selected corpus, new output directory, processor,
-    maximum update count, validation interval, internal model width, random
-    seed, and optional target_val_mse. The target is a finite, nonnegative
+    maximum update count, validation interval, internal model width,
+    message-passing round count, MLP widths, latent-normalization setting,
+    random seed, and optional target_val_mse. Check the architecture before
+    reading data or creating output files. The target is a finite, nonnegative
     normalized validation mean squared error. Stop at a validation check
     whose error is at or below the target, or after max_steps updates.
     Write checkpoint_best.pt, normalization.json, and training_report.json,
@@ -40,8 +43,14 @@ def train(args):
     A seed initializes the model and sample order; each update adjusts the
     weights using one recorded step.
     """
-    if args.max_steps <= 0 or args.val_frequency <= 0 or args.latent_dim <= 0:
-        raise ValueError("Steps, validation frequency, and latent dimension must be positive")
+    if args.max_steps <= 0 or args.val_frequency <= 0:
+        raise ValueError("Steps and validation frequency must be positive")
+    architecture = resolve_mgn_architecture(
+        args.latent_feature_dim,
+        args.num_message_passing_layers,
+        mlp_hidden_dims=args.mlp_hidden_dims,
+        latent_layer_norm=args.latent_layer_norm,
+    )
     if args.target_val_mse is not None and (not math.isfinite(args.target_val_mse) or args.target_val_mse < 0):
         raise ValueError("Target validation MSE must be finite and nonnegative")
     device = resolve_device(args.device)
@@ -54,7 +63,6 @@ def train(args):
         raise ValueError("Training and validation splits must be nonempty")
     args.output_dir.mkdir(parents=True, exist_ok=False)
     torch.manual_seed(args.seed)
-    architecture = {"latent_dim": args.latent_dim, "num_message_passing_layers": 2}
     model = HeatMGN(normalization, **architecture).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-6)
     generator = torch.Generator().manual_seed(args.seed)
@@ -130,7 +138,11 @@ def main():
     --corpus supplies the recorded examples, --output-dir names a new run,
     and --device selects CPU or GPU. --target-val-mse optionally sets a
     normalized validation error target; --max-steps limits learning updates.
-    Other options choose the validation interval, model width, and random seed.
+    --latent-feature-dim sets the number of features in each internal summary.
+    --num-message-passing-layers sets neighbor-information exchange rounds;
+    --mlp-hidden-dims sets the intermediate widths of the learned functions.
+    --latent-layer-norm optionally rescales internal summaries. Other options
+    choose the validation interval, model width, and random seed.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
@@ -144,7 +156,32 @@ def main():
         type=float,
         help="Stop when normalized validation mean squared error reaches this finite, nonnegative value or lower",
     )
-    parser.add_argument("--latent-dim", type=int, default=64)
+    parser.add_argument(
+        "--latent-feature-dim",
+        "--latent-dim",
+        dest="latent_feature_dim",
+        type=int,
+        default=64,
+        help="Number of features in each internal point and connection summary",
+    )
+    parser.add_argument(
+        "--num-message-passing-layers",
+        type=int,
+        default=2,
+        help="Number of neighbor-information exchange rounds (positive integer)",
+    )
+    parser.add_argument(
+        "--mlp-hidden-dims",
+        type=int,
+        nargs="*",
+        metavar="WIDTH",
+        help="Intermediate MLP widths; omitted: one layer as wide as --latent-feature-dim; no widths: direct transformations",
+    )
+    parser.add_argument(
+        "--latent-layer-norm",
+        action="store_true",
+        help="Rescale internal summaries across their entries (requires --latent-feature-dim of at least two)",
+    )
     parser.add_argument("--seed", type=int, default=42)
     train(parser.parse_args())
 
