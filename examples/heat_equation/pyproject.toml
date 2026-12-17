@@ -1,0 +1,25 @@
+# Install the heat_example package and its four user commands.
+# Each project.scripts entry maps a command name to its Python main function.
+# Install the common distribution and the selected PyTorch backend first.
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ams-heat-example"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = ["ams-example-tools==0.1.0", "numpy", "torch>=2.6"]
+
+[project.scripts]
+heat-generate-data = "heat_example.workflows.generate:main"
+heat-train = "heat_example.workflows.train:main"
+heat-evaluate = "heat_example.workflows.evaluate:main"
+heat-export = "heat_example.workflows.export:main"
+
+[tool.setuptools.packages.find]
+where = ["src/python"]
+
+[tool.setuptools.package-data]
+"*" = ["README.md"]
