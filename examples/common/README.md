@@ -2,7 +2,7 @@
 
 This directory contains building blocks for examples that learn from a numerical
 solver. A surrogate predicts an answer from recorded inputs. These tools help
-represent meshes, read recorded arrays, build a predictor, select its processor,
+represent meshes, read recorded arrays, train a predictor, select its processor,
 and save it for C++ to run through AMS.
 
 For a complete user walkthrough, start with the [heat
@@ -25,7 +25,7 @@ implementation or adapting it to another physics problem.
 | [mfem_tools](src/python/mfem_tools/README.md) | Create regular or seeded random meshes in 1D/2D/3D, read/write MFEM files, identify matching meshes and check geometry. |
 | [surrogate_data](src/python/surrogate_data/README.md) | Read AMS recordings and calculate averages/spreads. |
 | [surrogate_models](src/python/surrogate_models/README.md) | Build a network that combines information from connected mesh points. |
-| [surrogate_training](src/python/surrogate_training/README.md) | Helpers for choosing the CPU or GPU used to train or run a model. The training loop currently lives in the heat example. |
+| [surrogate_training](src/python/surrogate_training/README.md) | Shuffle training examples, update model weights, select their best validation predictions, record measurements, and choose CPU/GPU. |
 | [surrogate_export](src/python/surrogate_export/README.md) | Save a prediction program with the labels AMS needs to load it. |
 
 From the repository root, install into an environment with NumPy, SciPy and setuptools:

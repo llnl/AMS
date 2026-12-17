@@ -26,25 +26,23 @@ from heat_example.models.heat_mgn import HeatMGN, normalized_mse
 from heat_example.workflows.evaluate import evaluate, tensor_case
 from surrogate_models.architecture import resolve_mgn_architecture
 from surrogate_training.device import graph_to_device, resolve_device
+from surrogate_training.loop import fit
+from surrogate_training.reporting import write_json_report
+from surrogate_training.settings import OptimizerSettings, TrainingSettings
 
 
 def train(args):
-    """Learn from the training examples and save the best validation model.
+    """Prepare heat cases, learn temperature changes, and save the selected model.
 
-    args contains the selected corpus, new output directory, processor,
-    maximum update count, validation interval, internal model width,
-    message-passing round count, MLP widths, latent-normalization setting,
-    random seed, and optional target_val_mse. Check the architecture before
-    reading data or creating output files. The target is a finite, nonnegative
-    normalized validation mean squared error. Stop at a validation check
-    whose error is at or below the target, or after max_steps updates.
-    Write checkpoint_best.pt, normalization.json, and training_report.json,
-    including the actual update count and whether the target was reached.
-    A seed initializes the model and sample order; each update adjusts the
-    weights using one recorded step.
+    args supplies corpus/output paths, hardware, model settings, learning
+    limits, learning rate, weight decay, gradient clipping, and an optional
+    normalized validation MSE target. Check settings
+    and data before creating a new output directory. Heat defines input
+    preparation, loss, validation metrics, and checkpoint metadata; the common
+    loop shuffles cases, updates weights, schedules checks, and selects the
+    lowest validation error. Save checkpoint_best.pt, normalization.json,
+    and training_report.json with the existing heat format.
     """
-    if args.max_steps <= 0 or args.val_frequency <= 0:
-        raise ValueError("Steps and validation frequency must be positive")
     architecture = resolve_mgn_architecture(
         args.latent_feature_dim,
         args.num_message_passing_layers,
@@ -53,6 +51,14 @@ def train(args):
     )
     if args.target_val_mse is not None and (not math.isfinite(args.target_val_mse) or args.target_val_mse < 0):
         raise ValueError("Target validation MSE must be finite and nonnegative")
+    optimizer_settings = OptimizerSettings(learning_rate=args.learning_rate, weight_decay=args.weight_decay)
+    settings = TrainingSettings(
+        max_steps=args.max_steps,
+        validation_frequency=args.val_frequency,
+        seed=args.seed,
+        target_validation_score=args.target_val_mse,
+        gradient_clip_norm=args.gradient_clip_norm,
+    )
     device = resolve_device(args.device)
     corpus = Corpus(args.corpus)
     normalization = json.loads(args.normalization.read_text()) if args.normalization else compute_normalization(corpus)
@@ -64,71 +70,71 @@ def train(args):
     args.output_dir.mkdir(parents=True, exist_ok=False)
     torch.manual_seed(args.seed)
     model = HeatMGN(normalization, **architecture).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3, weight_decay=1e-6)
-    generator = torch.Generator().manual_seed(args.seed)
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=optimizer_settings.learning_rate, weight_decay=optimizer_settings.weight_decay
+    )
     scale = normalization["target"]["std"][0]
-    history, training_losses = [], []
-    best = float("inf")
-    target_reached = False
-    order, position = [], 0
-    for step in range(1, args.max_steps + 1):
-        if position == len(order):
-            order = torch.randperm(len(train_cases), generator=generator).tolist()
-            position = 0
-        graph, target = train_cases[order[position]]
-        position += 1
+
+    def loss_fn(current_model, case):
+        """Return normalized temperature-change error for one recorded heat step.
+
+        Prepare the input graph and numerical answer on the selected hardware.
+        The scalar loss uses only points whose temperatures are free to change.
+        """
+        graph, target = case
         graph = graph_to_device(graph, device)
         target = target.to(device)
-        model.train()
-        optimizer.zero_grad(set_to_none=True)
-        prediction = model(graph)["node:delta_u"]
-        loss = normalized_mse(prediction, target, graph["node_features"], scale)
-        if not torch.isfinite(loss):
-            raise ValueError("Nonfinite training loss")
-        loss.backward()
-        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0, error_if_nonfinite=True)
-        optimizer.step()
-        training_losses.append(loss.item())
-        if step % args.val_frequency == 0 or step == args.max_steps:
-            metrics = evaluate(model, validation, scale, device)
-            history.append({"step": step, **metrics})
-            if metrics["normalized_mse"] < best:
-                best = metrics["normalized_mse"]
-                torch.save(
-                    {
-                        "format_version": 1,
-                        "feature_contract": FEATURE_CONTRACT,
-                        "step": step,
-                        "best_val_mse": best,
-                        "architecture": architecture,
-                        "normalization": normalization,
-                        "model_state_dict": {
-                            key: value.detach().cpu().clone() for key, value in model.state_dict().items()
-                        },
-                    },
-                    args.output_dir / "checkpoint_best.pt",
-                )
-            if args.target_val_mse is not None and metrics["normalized_mse"] <= args.target_val_mse:
-                target_reached = True
-                break
-    (args.output_dir / "normalization.json").write_text(json.dumps(normalization, indent=2) + "\n")
-    (args.output_dir / "training_report.json").write_text(
-        json.dumps(
+        prediction = current_model(graph)["node:delta_u"]
+        return normalized_mse(prediction, target, graph["node_features"], scale)
+
+    def validate_fn(current_model):
+        """Measure this model's heat prediction errors on the validation group."""
+        return evaluate(current_model, validation, scale, device)
+
+    def save_best(state_dict, step, metrics):
+        """Save improved weights with heat settings and input/output statistics.
+
+        state_dict is the common loop's CPU snapshot, step is its update
+        number, and metrics contains the measured heat validation errors.
+        The selected checkpoint remains usable by heat-evaluate and heat-export.
+        """
+        torch.save(
             {
-                "seed": args.seed,
-                "device": str(device),
-                "updates": len(training_losses),
-                "max_steps": args.max_steps,
-                "target_val_mse": args.target_val_mse,
-                "target_reached": target_reached,
+                "format_version": 1,
+                "feature_contract": FEATURE_CONTRACT,
+                "step": step,
+                "best_val_mse": metrics["normalized_mse"],
                 "architecture": architecture,
-                "training_losses": training_losses,
-                "validation": history,
+                "normalization": normalization,
+                "model_state_dict": state_dict,
             },
-            indent=2,
-            allow_nan=False,
+            args.output_dir / "checkpoint_best.pt",
         )
-        + "\n"
+
+    result = fit(
+        model,
+        optimizer,
+        train_cases,
+        settings=settings,
+        loss_fn=loss_fn,
+        validate_fn=validate_fn,
+        selection_metric="normalized_mse",
+        save_best=save_best,
+    )
+    write_json_report(args.output_dir / "normalization.json", normalization)
+    write_json_report(
+        args.output_dir / "training_report.json",
+        {
+            "seed": args.seed,
+            "device": str(device),
+            "max_steps": args.max_steps,
+            "target_val_mse": args.target_val_mse,
+            "architecture": architecture,
+            "learning_rate": optimizer_settings.learning_rate,
+            "weight_decay": optimizer_settings.weight_decay,
+            "gradient_clip_norm": settings.gradient_clip_norm,
+            **result.to_report(),
+        },
     )
 
 
@@ -143,14 +149,52 @@ def main():
     --mlp-hidden-dims sets the intermediate widths of the learned functions.
     --latent-layer-norm optionally rescales internal summaries. Other options
     choose the validation interval, model width, and random seed.
+    --learning-rate and --weight-decay control AdamW weight updates.
+    --gradient-clip-norm sets a gradient-size limit; --no-gradient-clipping
+    disables that limit.
     """
     parser = argparse.ArgumentParser(description=__doc__)
+    training_defaults = TrainingSettings()
+    optimizer_defaults = OptimizerSettings()
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--normalization", type=Path)
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--max-steps", type=int, default=500, help="Maximum number of weight updates")
-    parser.add_argument("--val-frequency", type=int, default=25, help="Number of updates between validation checks")
+    parser.add_argument(
+        "--max-steps", type=int, default=training_defaults.max_steps, help="Maximum number of weight updates"
+    )
+    parser.add_argument(
+        "--val-frequency",
+        type=int,
+        default=training_defaults.validation_frequency,
+        help="Number of updates between validation checks",
+    )
+    parser.add_argument(
+        "--learning-rate",
+        type=float,
+        default=optimizer_defaults.learning_rate,
+        help="Scale of AdamW weight updates (finite positive value)",
+    )
+    parser.add_argument(
+        "--weight-decay",
+        type=float,
+        default=optimizer_defaults.weight_decay,
+        help="Strength of AdamW weight decay (finite nonnegative value; zero disables decay)",
+    )
+    gradient_options = parser.add_mutually_exclusive_group()
+    gradient_options.add_argument(
+        "--gradient-clip-norm",
+        type=float,
+        help="Maximum combined L2 norm of weight gradients before each update (finite positive value)",
+    )
+    gradient_options.add_argument(
+        "--no-gradient-clipping",
+        dest="gradient_clip_norm",
+        action="store_const",
+        const=None,
+        help="Disable the gradient-size limit",
+    )
+    parser.set_defaults(gradient_clip_norm=training_defaults.gradient_clip_norm)
     parser.add_argument(
         "--target-val-mse",
         type=float,
@@ -182,7 +226,7 @@ def main():
         action="store_true",
         help="Rescale internal summaries across their entries (requires --latent-feature-dim of at least two)",
     )
-    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--seed", type=int, default=training_defaults.seed)
     train(parser.parse_args())
 
 

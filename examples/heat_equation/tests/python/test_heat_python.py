@@ -13,11 +13,13 @@ error targets, update limits, and saved reports. Run with unittest discovery.
 Checkpoint tests check that saved models using older names still predict
 the same temperature changes and can be saved as TorchScript programs.
 """
+import io
 import json
 import shutil
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import redirect_stderr
 from itertools import product
 from pathlib import Path
 from unittest.mock import patch
@@ -105,11 +107,95 @@ def training_arguments(corpus, output, target):
         mlp_hidden_dims=None,
         latent_layer_norm=False,
         seed=42,
+        learning_rate=1e-3,
+        weight_decay=1e-6,
+        gradient_clip_norm=1.0,
     )
 
 
 class HeatTests(unittest.TestCase):
     """Check heat inputs, saved data, model rules, and training error targets."""
+
+    def test_training_controls_cli(self):
+        """Read default/custom learning controls and an explicit clipping disable flag."""
+        scenarios = [
+            ([], 1e-3, 1e-6, 1.0),
+            (["--learning-rate", "0.005", "--weight-decay", "0.02", "--gradient-clip-norm", "0.5"], 0.005, 0.02, 0.5),
+            (["--weight-decay", "0", "--no-gradient-clipping"], 1e-3, 0.0, None),
+        ]
+        for options, rate, decay, clipping in scenarios:
+            with self.subTest(options=options):
+                arguments = ["heat-train", "--corpus", "corpus", "--output-dir", "run", *options]
+                with patch("sys.argv", arguments), patch.object(training_workflow, "train") as run:
+                    training_workflow.main()
+                args = run.call_args.args[0]
+                self.assertEqual(args.learning_rate, rate)
+                self.assertEqual(args.weight_decay, decay)
+                self.assertEqual(args.gradient_clip_norm, clipping)
+
+    def test_training_controls_conflicting_clipping_flags(self):
+        """Reject a gradient-size limit combined with the flag that disables it."""
+        arguments = [
+            "heat-train",
+            "--corpus",
+            "corpus",
+            "--output-dir",
+            "run",
+            "--gradient-clip-norm",
+            "0.5",
+            "--no-gradient-clipping",
+        ]
+        with patch("sys.argv", arguments), patch.object(training_workflow, "train") as run:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                training_workflow.main()
+            self.assertEqual(error.exception.code, 2)
+            run.assert_not_called()
+
+    def test_training_controls_rejected_before_data_or_outputs(self):
+        """Reject invalid controls before choosing hardware, reading data, or writing files."""
+        invalid = {
+            "learning_rate": (0.0, -1.0, float("nan"), float("inf")),
+            "weight_decay": (-1.0, float("nan"), float("inf")),
+            "gradient_clip_norm": (0.0, -1.0, float("nan"), float("inf")),
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, values in invalid.items():
+                for value in values:
+                    with self.subTest(setting=name, value=value):
+                        args = training_arguments(root / "missing-corpus", root / "run", None)
+                        setattr(args, name, value)
+                        with patch.object(training_workflow, "resolve_device") as device:
+                            with self.assertRaises(ValueError):
+                                training_workflow.train(args)
+                            device.assert_not_called()
+                        self.assertFalse(args.output_dir.exists())
+
+    def test_training_controls_forwarded_and_reported(self):
+        """Use custom optimizer/gradient controls and save their resolved report values."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            corpus = root / "corpus"
+            corpus.mkdir()
+            make_corpus(corpus)
+            for index, (rate, decay, clipping) in enumerate(((0.005, 0.0, 0.5), (0.01, 0.02, None))):
+                with self.subTest(rate=rate, decay=decay, clipping=clipping):
+                    args = training_arguments(corpus, root / f"run_{index}", None)
+                    args.max_steps = 2
+                    args.val_frequency = 1
+                    args.learning_rate = rate
+                    args.weight_decay = decay
+                    args.gradient_clip_norm = clipping
+                    with patch.object(training_workflow.torch.optim, "AdamW", wraps=torch.optim.AdamW) as make_optimizer:
+                        with patch.object(training_workflow, "fit", wraps=training_workflow.fit) as run_loop:
+                            training_workflow.train(args)
+                    self.assertEqual(make_optimizer.call_args.kwargs["lr"], rate)
+                    self.assertEqual(make_optimizer.call_args.kwargs["weight_decay"], decay)
+                    self.assertEqual(run_loop.call_args.kwargs["settings"].gradient_clip_norm, clipping)
+                    report = json.loads((args.output_dir / "training_report.json").read_text())
+                    self.assertEqual(report["learning_rate"], rate)
+                    self.assertEqual(report["weight_decay"], decay)
+                    self.assertEqual(report["gradient_clip_norm"], clipping)
 
     def test_architecture_cli(self):
         """Read defaults, custom sizes, and an empty list of intermediate widths."""
@@ -220,6 +306,9 @@ class HeatTests(unittest.TestCase):
                     self.assertEqual(report["max_steps"], args.max_steps)
                     self.assertEqual(report["target_val_mse"], target)
                     self.assertEqual(report["target_reached"], reached)
+                    self.assertEqual(report["learning_rate"], args.learning_rate)
+                    self.assertEqual(report["weight_decay"], args.weight_decay)
+                    self.assertEqual(report["gradient_clip_norm"], args.gradient_clip_norm)
                     self.assertEqual(len(report["training_losses"]), updates)
                     self.assertEqual(validation.call_count, len(scores))
                     self.assertEqual(report["validation"][-1]["step"], updates)

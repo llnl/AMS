@@ -5,6 +5,11 @@ temperature change, compares it with the solver's answer, and adjusts its learne
 numbers, called **weights**, to reduce the difference. Each such adjustment is
 one training update; it is different from advancing a heat simulation one step.
 
+The heat command prepares temperature inputs, calculates heat prediction error,
+and writes the selected model. The [shared training loop](../../common/src/python/surrogate_training/README.md)
+chooses case order, adjusts weights, and schedules validation checks. Other
+physics examples can use that loop with their own inputs and error measurements.
+
 Use the corpus from [data generation](generate_data.md). From the repository root:
 
 ```bash
@@ -23,7 +28,7 @@ prediction model and the information needed to reconstruct it.
 | Output | Contents and next use |
 | --- | --- |
 | `checkpoint_best.pt` | Selected weights, model dimensions, input-format label, and normalization. Use it with `heat-evaluate` and `heat-export`. |
-| `training_report.json` | Training and validation errors, completed updates, requested update limit and error target, whether that target was reached, seed, processor, and model dimensions. |
+| `training_report.json` | Training and validation errors, completed updates, requested update limit and error target, whether that target was reached, seed, processor, model dimensions, learning rate, weight decay, and gradient clipping limit. |
 | `normalization.json` | The training inputs' averages and spreads used to rescale values internally. |
 
 Display the training report in the terminal with Python's JSON reader:
@@ -52,6 +57,10 @@ upper limit. `target_val_mse` records the requested validation error, and
 `target_reached` is true when a validation check met that target. Without a
 target, these last two fields are `null` and `false`.
 
+`learning_rate` and `weight_decay` record the resolved AdamW controls.
+`gradient_clip_norm` records the gradient-size limit; it is `null` when
+clipping is disabled. Defaults are recorded even when their options are omitted.
+
 **Normalization** subtracts a typical training value and divides by its spread.
 The model works with these rescaled inputs but returns temperature changes in
 the original physical scale. Outside-boundary flags stay zero or one. These
@@ -70,6 +79,10 @@ guide](evaluate_model.md) explains the metrics.
 | `--max-steps` | `500` | Maximum number of weight updates, each using one recorded case. |
 | `--val-frequency` | `25` | How often to measure validation error. |
 | `--target-val-mse` | no target | Stop when normalized validation mean squared error is at or below this value. Accepts finite, nonnegative numbers. |
+| `--learning-rate` | `0.001` | Controls the scale of changes AdamW makes to learned weights. Must be finite and positive. |
+| `--weight-decay` | `0.000001` | Controls how strongly AdamW shrinks learned weights independently of the loss gradient. Must be finite and nonnegative; zero disables decay. |
+| `--gradient-clip-norm` | `1.0` | Limits the combined L2 norm of weight gradients before each update. Must be finite and positive. |
+| `--no-gradient-clipping` | clipping enabled | Disables the gradient-size limit. Cannot be combined with `--gradient-clip-norm`. |
 | `--latent-feature-dim` | `64` | Number of learned features in each internal point and connection summary. Larger values make a larger model. |
 | `--num-message-passing-layers` | `2` | Number of rounds of information exchange between connected points. Must be a positive integer. |
 | `--mlp-hidden-dims` | one layer as wide as `--latent-feature-dim` | Intermediate widths in each smaller learned function (MLP). Supply positive integers such as `64 64`; the option with no widths selects direct transformations. |
@@ -80,6 +93,43 @@ guide](evaluate_model.md) explains the metrics.
 The older `--latent-dim` spelling remains an alias for `--latent-feature-dim`,
 so existing training commands continue to work. New reports and checkpoints
 always use the `latent_feature_dim` setting name.
+
+## Choose learning controls
+
+The **optimizer** updates the model's learned weights using prediction error.
+This example uses AdamW. `--learning-rate` controls the scale of those changes;
+`--weight-decay` controls how strongly weights are shrunk toward zero.
+These options adjust learning without changing the model's architecture or
+the physical meaning of its predictions.
+
+A **gradient** describes how changing a weight changes the loss.
+`--gradient-clip-norm` rescales the combined weight gradients when their L2 norm
+exceeds the requested value. The L2 norm is the square root of the sum of
+squared gradient values. Clipping limits the gradients supplied to AdamW;
+it does not directly cap the optimizer's resulting weight changes.
+
+For a short run with a smaller learning rate, no weight decay, and a gradient
+limit of `0.5`, use a new output directory:
+
+```bash
+heat-train --corpus examples/heat_equation/corpus \
+  --output-dir examples/heat_equation/runs/learning_controls --device cpu \
+  --max-steps 50 --val-frequency 10 \
+  --learning-rate 0.0005 --weight-decay 0 --gradient-clip-norm 0.5
+```
+
+To run without gradient clipping:
+
+```bash
+heat-train --corpus examples/heat_equation/corpus \
+  --output-dir examples/heat_equation/runs/no_clipping --device cpu \
+  --max-steps 50 --val-frequency 10 --no-gradient-clipping
+```
+
+The report records the chosen values. Invalid learning controls are rejected
+before reading the corpus or creating the run directory. Omitting these options
+uses the existing defaults. Evaluate the selected model on separate data when
+comparing learning settings.
 
 ## Choose model sizes
 

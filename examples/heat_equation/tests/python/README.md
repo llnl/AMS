@@ -5,7 +5,7 @@ These tests use artificial data, temporary records, small models, and tiny train
 | File or directory | What it does |
 | --- | --- |
 | [test_generate_meshes.py](test_generate_meshes.py) | Checks simulation-setting/CLI validation without numerical work, relative input-file paths, equivalent mesh identifiers, tiny campaign expansion, and failures before output creation or solver launch. |
-| [test_heat_python.py](test_heat_python.py) | Checks data integrity, normalization, fixed-temperature predictions, unchanged inputs, and learning. Also checks architecture options, early rejection of invalid settings, saved custom architectures, training targets, older checkpoints, and AMS-compatible export/reload. |
+| [test_heat_python.py](test_heat_python.py) | Checks data integrity, normalization, fixed-temperature predictions, unchanged inputs, and learning. Also checks architecture and optimizer options, clipping controls, early rejection of invalid settings, saved reports, training targets, older checkpoints, and AMS-compatible export/reload. |
 
 From the repository root, with both example packages installed:
 
@@ -44,6 +44,21 @@ scores. This lets them check that stopping uses the requested validation target,
 that the final update is checked, and that the saved model matches the lowest
 validation error. They include an omitted target, an unreached target, and zero,
 negative, and nonfinite target values.
+
+The heat command now runs through the shared training loop. These existing
+checks exercise its heat loss, validation metrics, and saved checkpoint/report
+formats together. The [common training tests](../../../common/tests/python/README.md)
+also exercise the loop with different inputs and output names.
+
+The learning-control tests check default/custom command options, clipping
+disabled, conflicting clipping flags, rejection before reading data or writing
+outputs, and custom values reaching AdamW, the shared loop, and saved reports.
+Run them in a compute-node allocation with PyTorch installed:
+
+```bash
+python3 -m unittest discover -s examples/heat_equation/tests/python \
+  -p test_heat_python.py -k training_controls -v
+```
 
 The settings and command-parser tests can run locally without solving physics:
 
