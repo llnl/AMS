@@ -9,6 +9,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,18 @@ using Dim = ams::AMSTensor::IntDimType;
 
 namespace
 {
+// Give concurrent CI runs their own directory, created atomically by mkdtemp.
+fs::path makeTestDirectory(const std::string& name)
+{
+  const std::string pattern =
+      (fs::temp_directory_path() / (name + "_XXXXXX")).string();
+  std::vector<char> buffer(pattern.begin(), pattern.end());
+  buffer.push_back('\0');
+  const char* directory = ::mkdtemp(buffer.data());
+  CATCH_REQUIRE(directory != nullptr);
+  return fs::path(directory);
+}
+
 std::vector<uint8_t> decodeBase64(const std::string& encoded)
 {
   std::vector<uint8_t> decoded;
@@ -118,10 +131,7 @@ void requireTensor(const fs::path& root,
 
 void exerciseHostStorage(const std::string& mode)
 {
-  const fs::path root =
-      fs::temp_directory_path() / ("ams_jsondb_amstensor_" + mode);
-  fs::remove_all(root);
-  fs::create_directories(root);
+  const fs::path root = makeTestDirectory("ams_jsondb_amstensor_" + mode);
 
   std::vector<float> floats = {1.25f, -2.5f, 3.75f, 4.5f};
   std::vector<double> doubles = {-1.0, 2.0};
@@ -211,9 +221,7 @@ CATCH_TEST_CASE("JSONDB stores AMSTensors in binary and base64 modes",
 
 CATCH_TEST_CASE("JSONDB rejects heterogeneous graph storage", "[ams][db][json]")
 {
-  const fs::path root = fs::temp_directory_path() / "ams_jsondb_heterogeneous";
-  fs::remove_all(root);
-  fs::create_directories(root);
+  const fs::path root = makeTestDirectory("ams_jsondb_heterogeneous");
   ams::AMSHeterogeneousGraph graph;
   ams::AMSHeterogeneousGraphFields outputs;
   {
@@ -230,13 +238,8 @@ CATCH_TEST_CASE("JSONDB rejects heterogeneous graph storage", "[ams][db][json]")
 CATCH_TEST_CASE("JSONDB Torch adapter matches AMSTensor serialization",
                 "[ams][db][json][torch]")
 {
-  const fs::path ams_root = fs::temp_directory_path() / "ams_jsondb_ams_schema";
-  const fs::path torch_root =
-      fs::temp_directory_path() / "ams_jsondb_torch_schema";
-  fs::remove_all(ams_root);
-  fs::remove_all(torch_root);
-  fs::create_directories(ams_root);
-  fs::create_directories(torch_root);
+  const fs::path ams_root = makeTestDirectory("ams_jsondb_ams_schema");
+  const fs::path torch_root = makeTestDirectory("ams_jsondb_torch_schema");
 
   torch::Tensor source =
       torch::tensor({1, 2, 3, 4, 5, 6}, torch::dtype(torch::kInt32))
@@ -269,9 +272,7 @@ CATCH_TEST_CASE("JSONDB Torch adapter matches AMSTensor serialization",
 CATCH_TEST_CASE("JSONDB Torch adapter rejects unsupported dtypes",
                 "[ams][db][json][torch]")
 {
-  const fs::path root = fs::temp_directory_path() / "ams_jsondb_torch_dtype";
-  fs::remove_all(root);
-  fs::create_directories(root);
+  const fs::path root = makeTestDirectory("ams_jsondb_torch_dtype");
   std::vector<torch::Tensor> inputs{torch::ones({2}, torch::kBool)};
   std::vector<torch::Tensor> outputs;
   {
@@ -289,9 +290,7 @@ CATCH_TEST_CASE("JSONDB stages pinned and device AMSTensors on the host",
 {
   if (!ams::test::hasRuntimeDevice()) CATCH_SKIP("GPU device not available");
   ams::AMSInit();
-  const fs::path root = fs::temp_directory_path() / "ams_jsondb_device_staging";
-  fs::remove_all(root);
-  fs::create_directories(root);
+  const fs::path root = makeTestDirectory("ams_jsondb_device_staging");
 
   const std::vector<float> expected = {1, 2, 3, 4};
   const std::vector<Dim> shape = {2, 2};
