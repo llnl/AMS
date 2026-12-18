@@ -8,6 +8,7 @@
 #ifndef __AMS_BASE_DB__
 #define __AMS_BASE_DB__
 
+#include <atomic>
 #include <cstdint>
 #include <experimental/filesystem>
 #include <fstream>
@@ -18,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "AMS.h"
@@ -422,11 +424,11 @@ private:
  */
 struct PublishMessage {
   std::shared_ptr<uint8_t> dPtr;
-  size_t size;
-  int id;
-  PublishMessage() : dPtr(nullptr), size(-1), id(-1) {}
-  PublishMessage(std::shared_ptr<uint8_t>& dPtr, size_t size, int id)
-      : dPtr(dPtr), size(size), id(id)
+  size_t size = 0;
+  uint64_t id = 0;
+  PublishMessage() = default;
+  PublishMessage(std::shared_ptr<uint8_t> dPtr, size_t size, uint64_t id)
+      : dPtr(std::move(dPtr)), size(size), id(id)
   {
   }
   // TODO: implement some move semantics to avoid copying shared_ptr (expensive)
@@ -480,7 +482,7 @@ class MessagesBuffer
 {
 private:
   /** @brief The hashmap containing the messages */
-  std::unordered_map<int, PublishMessage> _msgs;
+  std::unordered_map<uint64_t, PublishMessage> _msgs;
   /** @brief Mutex */
   std::mutex _mutex;
 
@@ -496,7 +498,7 @@ public:
   /**
    *  @brief Apply a lambda to each element of the map
    *  @param[in]  lambda The lambda to pass, the lambda takes as 
-   *                     input a std::pair<int, PublishMessage>
+   *                     input a std::pair<const uint64_t, PublishMessage>
    */
   template <typename Func>
   void forAll(Func&& lambda)
@@ -517,7 +519,7 @@ public:
    *  @brief Erase a message from the underlying data structure
    *  @param[in]  id The message ID to erase
    */
-  void erase(int id);
+  void erase(uint64_t id);
 
   /**
    *  @brief Print on stderr the content of the underlying structure
@@ -968,9 +970,10 @@ private:
   void flushNAckMessages()
   {
     AMS_DBG(ConnectionManagerAMQP, "Flushing messages")
-    auto lambda = [this](const std::pair<int, PublishMessage>& item) {
-      this->internalPublish(item.second);
-    };
+    auto lambda =
+        [this](const std::pair<const uint64_t, PublishMessage>& item) {
+          this->internalPublish(item.second);
+        };
     MessagesBuffer::getInstance().forAll(lambda);
   }
 
@@ -1140,7 +1143,9 @@ private:
   /** @brief Path of the config file (JSON) */
   std::string _config;
   /** @brief MPI rank (0 if no MPI support) */
-  uint64_t _rId;
+  std::atomic<uint64_t> _rId{0};
+  bool _rankInitialized = false;
+  mutable std::mutex _rankMutex;
   /** @brief name of the queue to send data */
   std::string _queue_sender;
   /** @brief name of the exchange to receive data */
@@ -1149,15 +1154,15 @@ private:
   std::string _routing_key;
   /** @brief TLS certificate path */
   std::string _cacert;
-  /** @brief Represent the ID of the last message sent */
-  int _msg_tag;
+  /** @brief Next message ID shared by all RMQ domains in this process */
+  std::atomic<uint64_t> _msg_tag{0};
   /** @brief True if we support surrogate update */
   bool _updateSurrogate;
   /** @brief Object in charge of managing the connection to RabbitMQ */
   std::unique_ptr<ConnectionManagerAMQP> _publishingManager;
 
 public:
-  RMQInterface() : _rId(0), _updateSurrogate(false) {}
+  RMQInterface() : _updateSurrogate(false) {}
 
   /**
    * @brief Connect to a RabbitMQ server
@@ -1186,7 +1191,7 @@ public:
     bool amsRMQFailure = checkEnvVariable("AMS_SIMULATE_RMQ_FAILURE");
     AMS_CWARNING(RMQInterface, amsRMQFailure, "Simulating connetion drops")
 
-    _publishingManager = std::make_unique<ConnectionManagerAMQP>(_rId,
+    _publishingManager = std::make_unique<ConnectionManagerAMQP>(rank(),
                                                                  rmq_user,
                                                                  rmq_password,
                                                                  rmq_vhost,
@@ -1234,7 +1239,35 @@ public:
    * @brief Set the internal ID of the interface (usually MPI rank).
    * @param[in] id The ID
    */
-  void setId(uint64_t id) { _rId = id; }
+  void setId(uint64_t id)
+  {
+    uint64_t establishedRank = 0;
+    bool mismatch = false;
+    {
+      std::lock_guard<std::mutex> lock(_rankMutex);
+      const uint64_t currentRank = _rId.load(std::memory_order_relaxed);
+      if (!_rankInitialized) {
+        _rId.store(id, std::memory_order_relaxed);
+        _rankInitialized = true;
+      } else if (currentRank != id) {
+        establishedRank = currentRank;
+        mismatch = true;
+      }
+    }
+    if (mismatch) {
+      AMS_WARNING(RMQInterface,
+                  "Ignoring process rank {}: rank {} was already set",
+                  id,
+                  establishedRank)
+    }
+  }
+
+  uint64_t rank() const { return _rId.load(std::memory_order_relaxed); }
+
+  uint64_t nextMessageTag()
+  {
+    return _msg_tag.fetch_add(1, std::memory_order_relaxed);
+  }
 
   /**
    * @brief Return the latest model and, by default, delete the corresponding message from the Consumer
@@ -1259,7 +1292,7 @@ public:
     while (_publishingManager->pendingMessages() > 0 && (iters++ < repeat)) {
       AMS_DBG(RMQInterface,
               "[r{}] Flushing messages {} messages ...",
-              _rId,
+              rank(),
               _publishingManager->pendingMessages())
       std::this_thread::sleep_for(std::chrono::milliseconds(ms));
     }
@@ -1274,7 +1307,7 @@ public:
     _publishingManager->stop();
     auto size = MessagesBuffer::getInstance().size();
     if (size != 0) {
-      AMS_DBG(RMQInterface, "Rank {} did not ack {} messages", _rId, size)
+      AMS_DBG(RMQInterface, "Rank {} did not ack {} messages", rank(), size)
       return;
     }
   }

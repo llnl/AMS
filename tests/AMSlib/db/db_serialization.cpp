@@ -8,6 +8,8 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "wf/serialization.hpp"
@@ -19,7 +21,6 @@ namespace
 {
 constexpr uint64_t rank = (uint64_t{1} << 40) + 7;
 const std::string domain = u8"physics-μ";
-using Buffer = std::unique_ptr<uint8_t, AMSMessage::AMSMessageDeleter>;
 
 template <typename Input, typename Output>
 void fixture(const std::string& name)
@@ -40,9 +41,8 @@ void fixture(const std::string& name)
   std::vector<AMSTensor> outputs;
   outputs.push_back(AMSTensor::view(result.data(), {2, 2}, {2, 1}, AMS_HOST));
   AMSMessage message(9, rank, domain, inputs, outputs);
-  Buffer buffer(message.data());
   REQUIRE(message.rank() == rank);
-  auto decoded = AMSMsgHeader::decode(buffer.get(), message.size());
+  auto decoded = AMSMsgHeader::decode(message.data(), message.size());
   REQUIRE(decoded.has_value());
   CHECK(decoded->version == 2);
   CHECK(decoded->hsize == 28);
@@ -66,10 +66,10 @@ void fixture(const std::string& name)
   std::vector<uint8_t> reencoded(AMSMsgHeader::size());
   REQUIRE(pythonHeader->encode(reencoded.data(), reencoded.size()).has_value());
   CHECK(std::equal(reencoded.begin(), reencoded.end(), pythonBytes.begin()));
-  CHECK(std::vector<uint8_t>(buffer.get(), buffer.get() + message.size()) ==
+  CHECK(std::vector<uint8_t>(message.data(), message.data() + message.size()) ==
         pythonBytes);
   std::ofstream cppFile(prefix + ".cpp", std::ios::binary);
-  cppFile.write(reinterpret_cast<const char*>(buffer.get()), message.size());
+  cppFile.write(reinterpret_cast<const char*>(message.data()), message.size());
   REQUIRE(cppFile.good());
 }
 }  // namespace
@@ -82,8 +82,53 @@ TEST_CASE("AMS serialization C++ and Python fixtures agree", "[interop]")
 
   auto empty = AMSTensor::view<float>(nullptr, {0, 2}, {2, 1}, AMS_HOST);
   AMSMessage message(0, rank, domain, empty, empty);
-  Buffer buffer(message.data());
-  CHECK(AMSMsgHeader::decode(buffer.get(), message.size()).has_value());
+  CHECK(AMSMsgHeader::decode(message.data(), message.size()).has_value());
+}
+
+TEST_CASE(
+    "AMS serialization transfers frame ownership through moves and sharing",
+    "[ownership]")
+{
+  static_assert(!std::is_copy_constructible_v<AMSMessage>);
+  static_assert(!std::is_copy_assignable_v<AMSMessage>);
+  static_assert(std::is_nothrow_move_constructible_v<AMSMessage>);
+  static_assert(std::is_nothrow_move_assignable_v<AMSMessage>);
+
+  float value = 1;
+  auto tensor = AMSTensor::view(&value, {1, 1}, {1, 1}, AMS_HOST);
+  std::shared_ptr<uint8_t> shared;
+  size_t frameSize = 0;
+  {
+    AMSMessage first(uint64_t{1} << 40, rank, domain, tensor, tensor);
+    auto* frame = first.data();
+    frameSize = first.size();
+    REQUIRE(frame != nullptr);
+
+    AMSMessage second(std::move(first));
+    CHECK(first.data() == nullptr);
+    CHECK(second.data() == frame);
+    CHECK(second.id() == (uint64_t{1} << 40));
+
+    AMSMessage third(2, rank, domain, tensor, tensor);
+    CHECK(third.data() != frame);
+    third = std::move(second);
+    CHECK(second.data() == nullptr);
+    CHECK(third.data() == frame);
+
+    shared = third.release_shared();
+    CHECK(third.data() == nullptr);
+    CHECK(shared.get() == frame);
+    CHECK_FALSE(third.release_shared());
+  }
+  REQUIRE(shared);
+  const auto header = AMSMsgHeader::decode(shared.get(), frameSize);
+  REQUIRE(header.has_value());
+  CHECK(header->mpi_rank == rank);
+
+  {
+    AMSMessage temporary(3, rank, domain, tensor, tensor);
+    REQUIRE(temporary.data() != nullptr);
+  }
 }
 
 TEST_CASE("AMS serialization rejects unsupported or mixed bundle dtypes",
@@ -116,17 +161,16 @@ TEST_CASE("AMS serialization rejects invalid headers and producer descriptors",
   float value = 1;
   auto tensor = AMSTensor::view(&value, {1, 1}, {1, 1}, AMS_HOST);
   AMSMessage message(0, rank, domain, tensor, tensor);
-  Buffer buffer(message.data());
   CHECK_FALSE(AMSMsgHeader::decode(nullptr, message.size()));
   for (size_t length = 0; length < message.size(); ++length)
-    CHECK_FALSE(AMSMsgHeader::decode(buffer.get(), length));
+    CHECK_FALSE(AMSMsgHeader::decode(message.data(), length));
   for (uint8_t version : {0, 1, 3, 12, 16}) {
-    buffer.get()[0] = version;
-    CHECK_FALSE(AMSMsgHeader::decode(buffer.get(), message.size()));
+    message.data()[0] = version;
+    CHECK_FALSE(AMSMsgHeader::decode(message.data(), message.size()));
   }
-  buffer.get()[0] = 2;
-  buffer.get()[2] = 1;
-  CHECK_FALSE(AMSMsgHeader::decode(buffer.get(), message.size()));
+  message.data()[0] = 2;
+  message.data()[2] = 1;
+  CHECK_FALSE(AMSMsgHeader::decode(message.data(), message.size()));
 
   CHECK_THROWS_AS(AMSMessage(0, rank, domain, {}, tensor),
                   std::invalid_argument);
@@ -151,11 +195,10 @@ TEST_CASE("AMS serialization copies domain bytes unchanged", "[parser]")
   for (const auto& bytes :
        {std::string{}, domain, std::string("raw\0\xff", 5)}) {
     AMSMessage message(0, rank, bytes, tensor, tensor);
-    Buffer buffer(message.data());
-    const auto header = AMSMsgHeader::decode(buffer.get(), message.size());
+    const auto header = AMSMsgHeader::decode(message.data(), message.size());
     REQUIRE(header.has_value());
     CHECK(header->domain_size == bytes.size());
-    CHECK(std::string(reinterpret_cast<const char*>(buffer.get() +
+    CHECK(std::string(reinterpret_cast<const char*>(message.data() +
                                                     AMSMsgHeader::size()),
                       bytes.size()) == bytes);
   }
@@ -179,10 +222,7 @@ TEST_CASE("AMS serialization checks the host byte order", "[parser]")
   const auto decoded = AMSMsgHeader::decode(buffer.data(), buffer.size());
   float value = 1;
   auto tensor = AMSTensor::view(&value, {1, 1}, {1, 1}, AMS_HOST);
-  auto construct = [&] {
-    AMSMessage message(0, rank, domain, tensor, tensor);
-    Buffer owned(message.data());
-  };
+  auto construct = [&] { AMSMessage message(0, rank, domain, tensor, tensor); };
   if (littleEndian) {
     REQUIRE(encoded.has_value());
     CHECK(*encoded == AMSMsgHeader::size());

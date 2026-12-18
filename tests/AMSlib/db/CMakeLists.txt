@@ -73,6 +73,8 @@ endif()
 # The wire codec is independent of AMQP and remains testable with RMQ disabled.
 BUILD_UNIT_TEST(db_serialization db_serialization.cpp)
 target_link_libraries(db_serialization PRIVATE tl::expected)
+add_test(NAME DB::SERIALIZATION_OWNERSHIP COMMAND db_serialization "[ownership]")
+set_tests_properties(DB::SERIALIZATION_OWNERSHIP PROPERTIES LABELS SERIALIZATION)
 
 # Python interop tests require the ams package (installed via ENABLE_WORKFLOW)
 if(ENABLE_WORKFLOW)

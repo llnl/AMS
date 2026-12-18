@@ -6,6 +6,7 @@
 #include <memory>
 #include <stdexcept>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "wf/resource_manager.hpp"
@@ -197,7 +198,7 @@ AMSExpected<AMSMsgHeader> AMSMsgHeader::decode(const uint8_t* data,
   return header;
 }
 
-AMSMessage::AMSMessage(int id,
+AMSMessage::AMSMessage(uint64_t id,
                        uint64_t rank,
                        const std::string& domain,
                        ArrayRef<AMSTensor> inputs,
@@ -249,12 +250,16 @@ AMSMessage::AMSMessage(int id,
     writeTensor(dest, tensor);
   for (const auto& tensor : outputs)
     writeTensor(dest, tensor);
-  _data = buffer.release();
+  _data = std::move(buffer);
 }
 
-void AMSMessage::AMSMessageDeleter::operator()(void* data) const
+std::shared_ptr<uint8_t> AMSMessage::release_shared()
 {
-  ResourceManager::getInstance().deallocate(static_cast<uint8_t*>(data),
-                                            AMS_HOST);
+  return std::shared_ptr<uint8_t>(std::move(_data));
+}
+
+void AMSMessage::AMSMessageDeleter::operator()(uint8_t* data) const
+{
+  ResourceManager::getInstance().deallocate(data, AMS_HOST);
 }
 }  // namespace ams::db
