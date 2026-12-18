@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 #include "AMSError.hpp"
@@ -66,59 +67,48 @@ struct AMSMsgHeader {
   static AMSExpected<AMSMsgHeader> decode(const uint8_t* data, size_t length);
 };
 
-/// \brief Builds a serialized frame for caller-managed ownership.
+/// \brief Owns a serialized frame allocated from AMS_HOST.
 ///
-/// Construction validates before allocating through ResourceManager on AMS_HOST
-/// and guards the buffer with RAII until construction succeeds. Afterward, adopt
-/// data() immediately into a smart pointer using AMSMessageDeleter. AMSMessage's
-/// destructor does not free the buffer, and copying or moving the message only
-/// copies its raw pointer and metadata; it does not transfer buffer ownership.
+/// The message is move-only. Destruction frees its frame unless ownership has
+/// been transferred with release_shared(). data() is a non-owning view.
 ///
-/// The publisher uses shared ownership so queued messages can outlive this object:
+/// Queued messages may outlive this object:
 /// \code
 /// AMSMessage message(id, rank, domain, inputs, outputs);
-/// std::shared_ptr<uint8_t> buffer(message.data(), AMSMessage::getDeleter());
+/// auto buffer = message.release_shared();
 /// \endcode
-/// Include <memory> for smart pointers. Adopt each allocation only once; share
-/// the resulting smart pointer instead of wrapping data() again.
 class AMSMessage
 {
+  struct AMSMessageDeleter {
+    void operator()(uint8_t* data) const;
+  };
+
 public:
   AMSMessage() = default;
-  AMSMessage(int id,
+  AMSMessage(uint64_t id,
              uint64_t rank,
              const std::string& domain,
              ArrayRef<AMSTensor> inputs,
              ArrayRef<AMSTensor> outputs);
+  ~AMSMessage() = default;
+  AMSMessage(const AMSMessage&) = delete;
+  AMSMessage& operator=(const AMSMessage&) = delete;
+  AMSMessage(AMSMessage&&) noexcept = default;
+  AMSMessage& operator=(AMSMessage&&) noexcept = default;
 
-  /// \brief Stateless cleanup callable for buffers allocated by AMSMessage.
-  ///
-  /// Calls ResourceManager::deallocate<uint8_t>(data, AMS_HOST), matching the
-  /// allocation path. Use with unique_ptr or shared_ptr instead of their default
-  /// delete operation. It stores no message or allocator reference, so it may
-  /// outlive the AMSMessage, but the host allocator must remain valid and unchanged
-  /// until all message buffers have been released.
-  struct AMSMessageDeleter {
-    void operator()(void* data) const;
-  };
+  /// \brief Transfers the frame to shared ownership and leaves data() null.
+  std::shared_ptr<uint8_t> release_shared();
 
-  /// \brief Returns a cleanup callable; does not free or detach the buffer.
-  ///
-  /// Pass this value alongside data() when constructing an owning smart pointer.
-  /// The smart pointer invokes it when its ownership ends.
-  static AMSMessageDeleter getDeleter() { return {}; }
-
-  /// \brief Returns the frame pointer without changing ownership or clearing it.
-  /// Valid for size() bytes while the caller's owning smart pointer retains it.
-  uint8_t* data() const { return _data; }
-  int id() const { return _id; }
+  /// \brief Returns a non-owning view, valid while this message owns its frame.
+  uint8_t* data() const { return _data.get(); }
+  uint64_t id() const { return _id; }
   uint64_t rank() const { return _rank; }
   size_t size() const { return _total_size; }
 
 private:
-  int _id = 0;
+  uint64_t _id = 0;
   uint64_t _rank = 0;
-  uint8_t* _data = nullptr;
+  std::unique_ptr<uint8_t, AMSMessageDeleter> _data;
   size_t _total_size = 0;
 };
 }  // namespace ams::db

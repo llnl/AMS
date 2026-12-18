@@ -4,6 +4,12 @@
 
 ### Fixed
 
+- RabbitMQ process ranks now retain the first registered value, including zero;
+  later mismatches warn instead of changing the rank (F-30).
+- Concurrent RabbitMQ publishers now use unique 64-bit message tags for queue
+  and acknowledgment tracking (F-11).
+- C++ RabbitMQ messages now own their host buffers and transfer them safely to
+  queued publishers, preventing leaks and double frees (D-16).
 - Configured surrogate models now report load failures through catchable
   exceptions. Torch-disabled builds accept configured model paths, warn when
   an executor uses one, and run physics; warnings now appear by default.

@@ -119,38 +119,23 @@ silently merging data or changing precision.
 C++ message buffer ownership
 ----------------------------
 
-``AMSMessage`` allocates its serialized frame through ``ResourceManager`` using
-``AMS_HOST`` memory. ``AMSMessageDeleter`` is the stateless callable that returns
-that buffer through ``ResourceManager::deallocate<uint8_t>(data, AMS_HOST)``.
-This pairs allocation and cleanup through the same AMS resource interface;
-``delete``, ``delete[]``, ``free``, and smart pointers with default deleters must
-not be used to release a message buffer.
+``AMSMessage`` owns its serialized frame in ``AMS_HOST`` memory and releases it
+through ``ResourceManager`` when the message is destroyed. It is move-only:
+moving transfers ownership, while copying is unavailable. ``data()`` is a
+non-owning view valid only while the message holds its frame.
 
-``AMSMessage::getDeleter()`` returns an instance of that callable. Calling it
-does not free memory or detach the buffer. A smart pointer stores the callable
-and invokes it when its ownership ends. The deleter holds no reference to the
-``AMSMessage``, so the owning pointer can outlive the message object.
-
-During construction, an internal ``unique_ptr`` guards the buffer and releases
-it automatically if serialization throws. Once construction succeeds, the
-caller is responsible for adopting the buffer immediately. **Destroying an
-AMSMessage does not free its buffer.**
-
-For local processing, use a ``unique_ptr``. In these examples, ``id``, ``rank``,
-``domain``, ``inputs``, and ``outputs`` are the caller's message arguments:
+For local processing, use the message directly. In these examples, ``id``,
+``rank``, ``domain``, ``inputs``, and ``outputs`` are the caller's arguments:
 
 .. code-block:: cpp
 
-    #include <memory>
     #include "wf/serialization.hpp"
 
     using ams::db::AMSMessage;
-    using Buffer = std::unique_ptr<uint8_t, AMSMessage::AMSMessageDeleter>;
 
     AMSMessage message(id, rank, domain, inputs, outputs);
-    Buffer buffer(message.data(), AMSMessage::getDeleter());
-    // Process message.size() bytes through buffer.get().
-    // Leaving scope releases the buffer through the AMS host allocator.
+    // Process message.size() bytes through message.data().
+    // Leaving scope releases the frame through the AMS host allocator.
 
 For asynchronous publication, use ``shared_ptr`` instead. This is the handoff
 used by ``RMQInterface::publish``:
@@ -164,18 +149,16 @@ used by ``RMQInterface::publish``:
     using ams::db::AMSMessage;
 
     AMSMessage message(id, rank, domain, inputs, outputs);
-    std::shared_ptr<uint8_t> buffer(message.data(), AMSMessage::getDeleter());
+    std::shared_ptr<uint8_t> buffer = message.release_shared();
     ams::db::PublishMessage record(buffer, message.size(), message.id());
     // The publisher retains copies of record while the frame is needed.
     // The last shared_ptr owner invokes the deleter.
 
-Choose one adoption path for each allocation. To share an already adopted
-buffer, copy its ``shared_ptr``; to change from unique to shared ownership,
-move the ``unique_ptr`` into a ``shared_ptr``. Wrapping the same raw pointer
-in two independent owners would cause a double free. ``data()`` keeps returning
-the same address after adoption, and becomes dangling when the owner releases
-the buffer. Copying or moving ``AMSMessage`` also copies that address without
-creating an independent allocation or transferring ownership.
+``release_shared()`` transfers ownership out of ``AMSMessage`` and leaves
+``data()`` null. Share the returned pointer with queued records as needed.
+After the transfer, the message still reports its ID and frame size.
+The message ID is local publisher bookkeeping; it is not part of the v2 wire
+frame.
 
 The deleter looks up the current ``AMS_HOST`` allocator when invoked; it does
 not retain the allocator used at construction. Release outstanding buffers
@@ -191,4 +174,4 @@ Coordinated upgrade
 
 These are deployment steps; installing or testing the codec does not drain,
 purge, or otherwise operate on queues. A live broker is unnecessary for the
-three focused tests: ``ctest --test-dir build --output-on-failure -R 'DB::SERIALIZATION_'``.
+focused tests: ``ctest --test-dir build --output-on-failure -R 'DB::SERIALIZATION_'``.

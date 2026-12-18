@@ -99,7 +99,7 @@ bool MessagesBuffer::insert(const PublishMessage& msg)
   return true;
 }
 
-void MessagesBuffer::erase(int id)
+void MessagesBuffer::erase(uint64_t id)
 {
   std::lock_guard<std::mutex> lock(_mutex);
   _msgs.erase(id);
@@ -193,20 +193,16 @@ void RMQInterface::publish(std::string& domain_name,
                            ArrayRef<AMSTensor> Outputs)
 {
   CALIPER(CALI_MARK_BEGIN("STORE_RMQ");)
+  const uint64_t tag = nextMessageTag();
   AMS_DBG(RMQInterface,
           "[tag={}] storing {} inputs and {} outputs",
-          _msg_tag,
+          tag,
           Inputs.size(),
           Outputs.size())
 
-  AMSMessage msg(_msg_tag, _rId, domain_name, Inputs, Outputs);
-
-  // TODO: we could simplify the logic here
-  // AMSMessage could directly produce a shared ptr
-  std::shared_ptr<uint8_t> ptr(msg.data(), AMSMessage::getDeleter());
-  PublishMessage record(ptr, msg.size(), _msg_tag);
+  AMSMessage msg(tag, rank(), domain_name, Inputs, Outputs);
+  PublishMessage record(msg.release_shared(), msg.size(), tag);
   _publishingManager->publish(record);
 
-  _msg_tag++;
   CALIPER(CALI_MARK_END("STORE_RMQ");)
 }
