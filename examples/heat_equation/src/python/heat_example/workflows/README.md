@@ -1,0 +1,11 @@
+# Implement the user commands
+
+Each command has a main function that reads its options and runs one task. See the heat docs directory for usage and expected output files.
+
+| File or directory | What it does |
+| --- | --- |
+| [__init__.py](__init__.py) | Identifies the workflow package. |
+| [generate.py](generate.py) | heat-generate-data creates Cartesian meshes, records numerical trajectories, and writes/checks their inventory. |
+| [train.py](train.py) | heat-train learns from recorded answers and saves the model with lowest validation error. It can stop at a requested validation error and reports how many updates were completed. |
+| [evaluate.py](evaluate.py) | heat-evaluate compares one-step predictions with recorded answers and writes error metrics; also supplies helpers used during training. |
+| [export.py](export.py) | heat-export turns the selected checkpoint into a TorchScript model AMS can run from C++. |

@@ -1,0 +1,7 @@
+{
+  "meshes": {"train": [6, 8], "validation": [10], "test": [12]},
+  "steps": 20,
+  "dt": 0.01,
+  "conductivity": 1.0,
+  "source": "none"
+}

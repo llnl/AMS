@@ -1,0 +1,8 @@
+# Generated builds, simulation outputs, corpora, training runs, and pip metadata.
+# These products can be regenerated with the commands in README.md.
+
+/build*/
+/heat-run/
+/corpus/
+/runs/
+*.egg-info/

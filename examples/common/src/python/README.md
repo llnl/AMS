@@ -1,0 +1,33 @@
+# Python tools used by the examples
+
+These packages help prepare simulation data, build a prediction model, and save
+the trained model for use with AMS. They are shared so another physics example
+can use the same tools with its own inputs and predicted quantities.
+
+| Directory | What it contains |
+| --- | --- |
+| [mfem_tools/](mfem_tools/README.md) | Functions that create a square mesh divided into triangles and save it in a file MFEM can read. |
+| [surrogate_data/](surrogate_data/README.md) | Functions that read simulation inputs and solver answers recorded by AMS, and calculate averages and spreads used to rescale training data. |
+| [surrogate_models/](surrogate_models/README.md) | A model that predicts values at each mesh point using inputs at that point and its connected neighbors. |
+| [surrogate_training/](surrogate_training/README.md) | Helpers for choosing the CPU or GPU used to train or run a model. The training loop currently lives in the heat example. |
+| [surrogate_export/](surrogate_export/README.md) | Functions that save a trained model as a file AMS can load and run in a C++ simulation. |
+
+The physics example defines the meaning of the inputs and predictions, measures
+prediction error, and runs the training loop. The [heat
+example](../../../heat_equation/README.md) shows how these packages work together
+to predict temperature changes.
+
+Install all five packages from the repository root:
+
+```bash
+python3 -m pip install --no-build-isolation --no-deps -e examples/common
+```
+
+NumPy and setuptools must already be installed. The model, CPU/GPU, and export
+tools also require PyTorch. Import functions using the directory names shown
+above, such as `from mfem_tools.mesh import structured_square`.
+
+The [mesh guide](../../docs/mfem_graphs.md) and [Python component
+guide](../../docs/surrogate_training.md) contain usage examples. See the
+[common overview](../../README.md) for installation details and the shared C++
+tools.
